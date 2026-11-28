@@ -16,7 +16,7 @@ import { fullBodyPortraitSrc } from '../../data/characterFullBody'
 import { walkingPortraitSrc } from '../../data/characterWalking'
 import { useImageFallback } from '../../hooks/useImageFallback'
 import { buildingInteriorFor } from '../../data/buildingInteriors'
-import townMapSrc from '../../assets/grow/town/town-map-2.5d.webp'
+import { DEFAULT_REGION_ID, TOWN_REGIONS, guessRegionIdFromAddress, townRegionById } from '../../data/townRegions'
 
 const COMPANION_LABEL: Record<CompanionType, string> = { nuri: '누리', duri: '두리' }
 const DEFAULT_ADDRESS = '우리 동네'
@@ -42,29 +42,11 @@ function BuildingInteriorImage({ type, alt }: { type: BuildingType; alt: string 
   )
 }
 
-// 지시서 1번: "향후 30~40개 이상의 건물을 배치할 수 있도록 확장
-// 가능한 좌표 구조" — 부지는 {id, left, top}(배경 이미지 위 백분율
-// 좌표) 평면 배열 하나뿐이라, 더 채우려면 이 배열에 항목을 추가하기만
-// 하면 된다(렌더링·클릭 처리·건설 로직 전부 배열 길이에 의존하지
-// 않는다). 지금은 사용자가 제공한 지도 원본(town-map-2.5d.webp, UI를
-// 제거하고 지도만 남긴 버전)에 이미 "부지 1~5"로 표시돼 있는 자리에
-// 맞춰 5개만 정의했다 — 좌표는 그 원본 이미지(1363×803) 위 핀 중심을
-// 픽셀로 집어 백분율로 환산한 값이다.
-interface Plot {
-  id: string
-  label: string
-  left: number
-  top: number
-}
-const PLOTS: Plot[] = [
-  { id: 'plot-1', label: '부지 1', left: 28.5, top: 64.4 },
-  { id: 'plot-2', label: '부지 2', left: 37.9, top: 29.4 },
-  { id: 'plot-3', label: '부지 3', left: 73.0, top: 18.6 },
-  { id: 'plot-4', label: '부지 4', left: 90.6, top: 40.1 },
-  { id: 'plot-5', label: '부지 5', left: 73.0, top: 65.9 },
-  // 여기 아래로 {id: 'plot-6', label: '부지 6', left: .., top: ..} 식으로
-  // 계속 추가하면 된다(30~40개까지 그대로 확장 가능).
-]
+// 지시서(전국 17개 지역 2.5D 우리동네 지도): 부지 좌표는 더 이상
+// 이 파일에 고정돼 있지 않다 — 지역마다 지도 이미지와 부지 좌표가
+// 다르므로 src/data/townRegions.ts의 TOWN_REGIONS에서 선택된 지역의
+// plots를 가져와 쓴다(렌더링·클릭 처리 전부 그 배열 길이에 의존하지
+// 않으므로 지역/부지가 늘어도 이 컴포넌트는 그대로 동작한다).
 
 // 긴급 수정 지시서 2번: 건물 지붕 위에 상호명 간판을 띄운 실제 건물
 // 그래픽. 지도(와이드 화면)와 걷기/입장 화면에서 공통으로 쓴다 —
@@ -115,21 +97,43 @@ export default function TownBuildingScreen({
   customProfessionLabel,
   ageTier,
   occupiedPlots = [],
+  initialRegionId = null,
 }: {
   companionType: CompanionType
   address: string
-  onComplete: (building: { buildingType: BuildingType; buildingName: string; plotId: string }) => void
+  onComplete: (building: { buildingType: BuildingType; buildingName: string; plotId: string; regionId: string }) => void
   submitting: boolean
   error: string | null
   profession: ProfessionId | null
   customProfessionLabel: string | null
   ageTier: AgeTier
-  occupiedPlots?: { plotId: string; buildingType: BuildingType; buildingName: string }[]
+  occupiedPlots?: { regionId: string | null; plotId: string; buildingType: BuildingType; buildingName: string }[]
+  // 이 캐릭터가 이미 건물을 지었다면 그 지역(building_region_id)을,
+  // 아니면 프로필 주소에서 추정한 지역을 받는다 — null이면 기본
+  // 지역(서울)에서 시작하되 사용자가 "지역 변경"으로 자유롭게
+  // 둘러볼 수 있다(지시서 "지도 열람 지역과 실제 건물이 등록된
+  // 지역은 구분한다").
+  initialRegionId?: string | null
 }) {
   const [step, setStep] = useState<BuildingStep>('intro')
   const [progress, setProgress] = useState(0)
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null)
   const [buildingType, setBuildingType] = useState<BuildingType | null>(null)
+  const [viewedRegionId, setViewedRegionId] = useState<string>(
+    initialRegionId ?? guessRegionIdFromAddress(address) ?? DEFAULT_REGION_ID,
+  )
+  const [regionPickerOpen, setRegionPickerOpen] = useState(false)
+  const viewedRegion = townRegionById(viewedRegionId) ?? TOWN_REGIONS[0]
+
+  // 지역을 바꾸면 이전 지역에서 고른 부지 선택은 버린다 — regionId +
+  // plotId 조합이 곧 부지 식별자라, 다른 지도로 넘어가면서 선택을
+  // 들고 가면 "다른 지역 plot-3"을 고른 것처럼 보이는 혼선이 생긴다
+  // (지시서 6번: 지역 변경 시 건물이 다른 지역에 나타나지 않도록).
+  const handleChangeViewedRegion = (regionId: string) => {
+    setViewedRegionId(regionId)
+    setSelectedPlotId(null)
+    setRegionPickerOpen(false)
+  }
   // 지시서 2번: 프로필에 기존 직장명/상호명이 등록되어 있다면 자동
   // 입력 — 이 캐릭터는 직업명(custom_profession_label 또는
   // PROFESSION_LABEL)만 저장돼 있고 "상호명" 자체를 담는 별도 필드가
@@ -167,7 +171,7 @@ export default function TownBuildingScreen({
     fullBodyPortraitSrc(companionType, ageTier),
   )
 
-  const selectedPlot = useMemo(() => PLOTS.find((p) => p.id === selectedPlotId) ?? null, [selectedPlotId])
+  const selectedPlot = useMemo(() => viewedRegion.plots.find((p) => p.id === selectedPlotId) ?? null, [viewedRegion, selectedPlotId])
   const canBuild = selectedPlot !== null && buildingType !== null && buildingName.trim().length > 0
 
   // 'building' 단계에 들어서면 0→100%까지 자동으로 차오른다 — 약
@@ -231,7 +235,7 @@ export default function TownBuildingScreen({
 
   const handleEnterConfirm = () => {
     if (!selectedPlot || !buildingType) return
-    onComplete({ buildingType, buildingName: buildingName.trim() || nameFieldLabel, plotId: selectedPlot.id })
+    onComplete({ buildingType, buildingName: buildingName.trim() || nameFieldLabel, plotId: selectedPlot.id, regionId: viewedRegionId })
   }
 
   const walkTargetLeft = selectedPlot ? selectedPlot.left : 50
@@ -295,8 +299,38 @@ export default function TownBuildingScreen({
               📍 {displayAddress}
               <span className="text-emerald-300/60">· 가상 마을</span>
             </div>
-            <div className="flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-slate-800/70 px-3 py-1 text-xs font-bold text-emerald-100">
-              🏗️ 건설한 건물 0/1
+            <div className="relative flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="town-building-region-button"
+                onClick={() => setRegionPickerOpen((open) => !open)}
+                className="flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-slate-800/70 px-3 py-1 text-xs font-bold text-emerald-100 hover:border-emerald-300/60"
+              >
+                🗺️ {viewedRegion.label}
+                <span className="text-emerald-300/70">지역 변경 ▾</span>
+              </button>
+              {regionPickerOpen && (
+                <div
+                  data-testid="town-building-region-list"
+                  role="listbox"
+                  className="absolute right-0 top-full z-20 mt-1 grid max-h-72 w-48 grid-cols-1 gap-0.5 overflow-y-auto rounded-xl border border-emerald-300/30 bg-slate-900 p-1.5 shadow-2xl"
+                >
+                  {TOWN_REGIONS.map((region) => (
+                    <button
+                      key={region.id}
+                      type="button"
+                      data-testid={`town-building-region-option-${region.id}`}
+                      onClick={() => handleChangeViewedRegion(region.id)}
+                      className={`rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold ${
+                        region.id === viewedRegionId ? 'bg-emerald-500/30 text-emerald-100' : 'text-emerald-200/80 hover:bg-slate-800'
+                      }`}
+                    >
+                      {region.label}
+                      {initialRegionId && region.id === initialRegionId ? ' · 건물 등록 지역' : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -313,10 +347,15 @@ export default function TownBuildingScreen({
             >
               <div className="h-full w-full touch-pan-x touch-pan-y overflow-auto">
                 <div className="relative h-full min-h-full w-full origin-top-left" style={{ transform: `scale(${mapZoom})`, minWidth: '100%' }}>
-                  <img src={townMapSrc} alt="우리 동네 2.5D 지도" className="block h-full w-full object-cover" />
+                  <img
+                    src={viewedRegion.mapSrc}
+                    alt={`${viewedRegion.label} 2.5D 지도`}
+                    loading="lazy"
+                    className="block h-full w-full object-cover"
+                  />
 
-                  {PLOTS.map((plot) => {
-                    const occupied = occupiedPlots.find((p) => p.plotId === plot.id)
+                  {viewedRegion.plots.map((plot) => {
+                    const occupied = occupiedPlots.find((p) => p.regionId === viewedRegionId && p.plotId === plot.id)
                     // 다른 캐릭터가 이미 지은 부지는 빈 부지 핀 대신
                     // 실제 건물 그래픽을 보여주고, 클릭(재건설)을 막는다
                     // (지시서 "이미 건설된 부지에는 중복 건설되지 않도록").
@@ -498,12 +537,14 @@ export default function TownBuildingScreen({
             data-testid="town-building-walk-stage"
             className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-emerald-300/30"
           >
-            <img src={townMapSrc} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover" />
-            {occupiedPlots.map((plot) => (
+            <img src={viewedRegion.mapSrc} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover" />
+            {occupiedPlots
+              .filter((plot) => plot.regionId === viewedRegionId)
+              .map((plot) => (
               <BuildingMarker
                 key={plot.plotId}
-                left={PLOTS.find((p) => p.id === plot.plotId)?.left ?? 0}
-                top={PLOTS.find((p) => p.id === plot.plotId)?.top ?? 0}
+                left={viewedRegion.plots.find((p) => p.id === plot.plotId)?.left ?? 0}
+                top={viewedRegion.plots.find((p) => p.id === plot.plotId)?.top ?? 0}
                 buildingType={plot.buildingType}
                 buildingName={plot.buildingName}
                 dimmed
@@ -560,7 +601,7 @@ export default function TownBuildingScreen({
 
           <div className="relative min-h-0 flex-1">
             <img
-              src={townMapSrc}
+              src={viewedRegion.mapSrc}
               alt=""
               aria-hidden
               className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${

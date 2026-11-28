@@ -660,7 +660,7 @@ export default function GrowPage() {
   // 이 있으면(방금 온보딩을 마친 신규 캐릭터) 기존 "캐릭터 인사말
   // 말풍선"을 그대로 띄우고, 없으면(아직 건물을 안 지은 기존 캐릭터를
   // 나중에 다시 선택한 경우) 말풍선 없이 조용히 들어간다.
-  const handleBuildingComplete = async (building?: { buildingType: BuildingType; buildingName: string; plotId: string }) => {
+  const handleBuildingComplete = async (building?: { buildingType: BuildingType; buildingName: string; plotId: string; regionId?: string }) => {
     if (!buildingFor) return
     const companionType = buildingFor
     setBuildingSubmitting(true)
@@ -1481,10 +1481,12 @@ export default function GrowPage() {
           occupiedPlots={characters
             .filter((c) => c.companionType !== buildingFor && c.buildingPlotId && c.buildingType && c.buildingName)
             .map((c) => ({
+              regionId: c.buildingRegionId,
               plotId: c.buildingPlotId as string,
               buildingType: c.buildingType as BuildingType,
               buildingName: c.buildingName as string,
             }))}
+          initialRegionId={characters.find((c) => c.companionType === buildingFor)?.buildingRegionId ?? null}
           onComplete={(building) => void handleBuildingComplete(building)}
         />
       )}

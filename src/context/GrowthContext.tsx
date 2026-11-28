@@ -102,6 +102,12 @@ export interface Character {
   buildingType: BuildingType | null
   buildingName: string | null
   buildingPlotId: string | null
+  // 지시서(전국 17개 지역 2.5D 우리동네 지도): 부지 id는 지역마다
+  // 독립적으로 반복되므로(예: "plot-3"이 서울에도 부산에도 있음),
+  // buildingPlotId 하나만으로는 어느 지역인지 알 수 없다 — 이 필드와
+  // 함께 봐야 실제 건물 위치가 정해진다. 지역 개념이 없던 기존
+  // 캐릭터는 null일 수 있다.
+  buildingRegionId: string | null
   createdAt: string
 }
 
@@ -215,7 +221,7 @@ interface GrowthContextValue {
   completeBuilding: (
     companionType: CompanionType,
     address?: string,
-    building?: { buildingType: BuildingType; buildingName: string; plotId: string },
+    building?: { buildingType: BuildingType; buildingName: string; plotId: string; regionId?: string },
   ) => Promise<void>
   verifyKnowledge: (
     companionType: CompanionType,
@@ -380,6 +386,7 @@ interface CharacterApiRow {
   building_type?: BuildingType | null
   building_name?: string | null
   building_plot_id?: string | null
+  building_region_id?: string | null
   created_at: string
 }
 
@@ -403,6 +410,7 @@ function fromApiRow(row: CharacterApiRow): Character {
     buildingType: row.building_type ?? null,
     buildingName: row.building_name ?? null,
     buildingPlotId: row.building_plot_id ?? null,
+    buildingRegionId: row.building_region_id ?? null,
     createdAt: row.created_at,
   }
 }
@@ -559,7 +567,7 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
     async (
       companionType: CompanionType,
       address?: string,
-      building?: { buildingType: BuildingType; buildingName: string; plotId: string },
+      building?: { buildingType: BuildingType; buildingName: string; plotId: string; regionId?: string },
     ) => {
     const res = await fetch('/api/character?action=complete-building', {
       method: 'POST',
@@ -570,6 +578,7 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
         buildingType: building?.buildingType,
         buildingName: building?.buildingName,
         plotId: building?.plotId,
+        regionId: building?.regionId,
       }),
     })
     const data = (await res.json().catch(() => ({}))) as { character?: CharacterApiRow; error?: string }

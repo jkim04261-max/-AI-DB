@@ -354,6 +354,17 @@ export function ensureCharacterTables() {
       await sql`
         ALTER TABLE characters ADD COLUMN IF NOT EXISTS building_plot_id TEXT
       `
+      // 지시서(전국 17개 지역 2.5D 우리동네 지도): 부지 id(예: "plot-3")는
+      // 지역마다 독립적으로 1~5번이 반복되므로, building_plot_id 하나만
+      // 으로는 "어느 지역의 plot-3인지" 구분할 수 없다 — 이전에 겪은
+      // "선택한 부지와 실제 건설 위치 불일치" 버그가 지역이 여러 개로
+      // 늘면서 다시 생길 수 있는 지점이다. building_region_id를 더해
+      // (region_id, building_plot_id) 조합으로 부지를 식별한다.
+      // nullable이라 기존 캐릭터 행(지역 개념이 없던 시절)에는 영향이
+      // 없다 — region_id가 NULL이면 화면이 "지역 미등록"으로 처리한다.
+      await sql`
+        ALTER TABLE characters ADD COLUMN IF NOT EXISTS building_region_id TEXT
+      `
       await sql`ALTER TABLE characters DROP CONSTRAINT IF EXISTS characters_building_type_check`
       await sql`
         ALTER TABLE characters ADD CONSTRAINT characters_building_type_check
@@ -734,6 +745,7 @@ export interface CharacterRow {
   building_type: 'store' | 'office' | 'school' | 'hospital' | 'pharmacy' | 'factory' | 'religious' | 'restaurant' | 'other' | null
   building_name: string | null
   building_plot_id: string | null
+  building_region_id: string | null
   created_at: string
 }
 

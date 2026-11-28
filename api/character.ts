@@ -358,7 +358,7 @@ async function findOwnCharacter(userId: number, companionType: unknown): Promise
   if (typeof companionType !== 'string' || !COMPANION_TYPES.has(companionType)) return null
 
   const result = await sql<CharacterRow>`
-    SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, created_at
+    SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
     FROM characters
     WHERE user_id = ${userId} AND companion_type = ${companionType}
   `
@@ -378,7 +378,7 @@ async function handleGet(res: VercelResponse, userId: number) {
     await ensureCharacterTables()
 
     const result = await sql<CharacterRow>`
-      SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, created_at
+      SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
       FROM characters
       WHERE user_id = ${userId}
       ORDER BY created_at ASC
@@ -490,7 +490,7 @@ async function handlePost(req: VercelRequest, res: VercelResponse, userId: numbe
       INSERT INTO characters (user_id, companion_type, stage)
       VALUES (${userId}, ${companionType}, 'child')
       ON CONFLICT (user_id, companion_type) DO NOTHING
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, address, building_built_at, building_type, building_name, building_plot_id, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
     `
     const character = inserted.rows[0]
     if (!character) {
@@ -547,7 +547,7 @@ async function handlePatch(req: VercelRequest, res: VercelResponse, userId: numb
       UPDATE characters
       SET profession = ${profession}, custom_profession_label = ${normalizedCustomLabel}
       WHERE user_id = ${userId} AND companion_type = ${companionType}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
     `
     const character = updated.rows[0]
     if (!character) {
@@ -2042,7 +2042,7 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
       SET level = 1, exp = 0, focus_percent = 90, mission_unlocked_tier = NULL,
           final_exam_attempts = 0, final_exam_passed = false, reset_at = NOW()
       WHERE id = ${character.id} AND user_id = ${userId}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
     `
     const row = updated.rows[0]
 
@@ -2063,6 +2063,7 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
 const BUILDING_TYPES = ['store', 'office', 'school', 'hospital', 'pharmacy', 'factory', 'religious', 'restaurant', 'other'] as const
 const MAX_BUILDING_NAME_LENGTH = 30
 const MAX_PLOT_ID_LENGTH = 40
+const MAX_REGION_ID_LENGTH = 20
 
 // 지시서(프로필 주소 기반 2.5D 동네 건물 짓기 시스템 구현, 1단계 →
 // 2.5D 우리동네 지도 및 건물 건설·캐릭터 입장 기능 완성, 2단계): 위치
@@ -2079,12 +2080,13 @@ const MAX_PLOT_ID_LENGTH = 40
 // 점유 여부를 따로 검증할 공유 상태가 없다)라, 서버는 보낸 plotId를
 // 그대로 신뢰해 저장만 한다.
 async function handleCompleteBuilding(req: VercelRequest, res: VercelResponse, userId: number) {
-  const { companionType, address, buildingType, buildingName, plotId } = (req.body ?? {}) as {
+  const { companionType, address, buildingType, buildingName, plotId, regionId } = (req.body ?? {}) as {
     companionType?: unknown
     address?: unknown
     buildingType?: unknown
     buildingName?: unknown
     plotId?: unknown
+    regionId?: unknown
   }
 
   if (address !== undefined && typeof address !== 'string') {
@@ -2103,10 +2105,15 @@ async function handleCompleteBuilding(req: VercelRequest, res: VercelResponse, u
     res.status(400).json({ error: '올바르지 않은 부지예요.' })
     return
   }
+  if (regionId !== undefined && (typeof regionId !== 'string' || !regionId.trim() || regionId.trim().length > MAX_REGION_ID_LENGTH)) {
+    res.status(400).json({ error: '올바르지 않은 지역이에요.' })
+    return
+  }
   const normalizedAddress = typeof address === 'string' ? address.trim().slice(0, 200) : undefined
   const normalizedBuildingType = typeof buildingType === 'string' ? buildingType : undefined
   const normalizedBuildingName = typeof buildingName === 'string' ? buildingName.trim() : undefined
   const normalizedPlotId = typeof plotId === 'string' ? plotId.trim() : undefined
+  const normalizedRegionId = typeof regionId === 'string' ? regionId.trim() : undefined
 
   try {
     await ensureCharacterTables()
@@ -2123,9 +2130,10 @@ async function handleCompleteBuilding(req: VercelRequest, res: VercelResponse, u
           building_built_at = COALESCE(building_built_at, NOW()),
           building_type = COALESCE(building_type, ${normalizedBuildingType ?? null}),
           building_name = COALESCE(building_name, ${normalizedBuildingName ?? null}),
-          building_plot_id = COALESCE(building_plot_id, ${normalizedPlotId ?? null})
+          building_plot_id = COALESCE(building_plot_id, ${normalizedPlotId ?? null}),
+          building_region_id = COALESCE(building_region_id, ${normalizedRegionId ?? null})
       WHERE id = ${character.id} AND user_id = ${userId}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
     `
     const row = updated.rows[0]
     if (!row) {
