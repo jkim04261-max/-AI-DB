@@ -5,13 +5,14 @@
 // 지역 하나당 {id, label, mapSrc, plots}만 갖는 평평한 구조로 둔다.
 //
 // 부지 좌표는 각 지역 지도 이미지(원본 비율 그대로, object-cover로
-// 표시) 위의 백분율 좌표다. 16개 합본 분할 지역은 공유 템플릿
-// 좌표([[14,68],[30,36],[50,15],[85,32],[85,72]])를 기본으로 쓰고,
-// 겹치는 부지(건물 옥상·하천·도로와 겹침)만 제외했다 — 무리하게
-// 배치하지 말고 "추가 이미지가 필요한 지역"으로 보고하라는 지시에
-// 따른 것이다(최종 보고서에 지역별 제외 내역을 명시한다). 제주는
-// 원본 그림에 이미 "부지 1~5" 핀이 그려져 있어, 그 핀 위치를 직접
-// 측정해 전용 좌표를 썼다.
+// 표시) 위의 백분율 좌표다. 아직 고화질 개별 원본으로 교체하지 못한
+// 14개 지역(대구~경남, 세종 등)은 공유 템플릿 좌표([[14,68],[30,36],
+// [50,15],[85,32],[85,72]])를 기본으로 쓰고, 겹치는 부지(건물 옥상·
+// 하천·도로와 겹침)만 제외했다 — 무리하게 배치하지 말고 "추가
+// 이미지가 필요한 지역"으로 보고하라는 지시에 따른 것이다(최종
+// 보고서에 지역별 제외 내역을 명시한다). 제주·서울·부산은 실제
+// 고해상도 개별 원본을 받아, 그 그림에 그려진 빈 부지 핀/사각형의
+// 실제 위치를 직접 측정해 전용 좌표를 썼다.
 
 export interface TownPlot {
   id: string
@@ -56,8 +57,39 @@ function regionImageSrc(fileBase: string): string {
 }
 
 export const TOWN_REGIONS: TownRegion[] = [
-  { id: 'seoul', label: '서울특별시', mapSrc: regionImageSrc('seoul'), plots: templatePlots() },
-  { id: 'busan', label: '부산광역시', mapSrc: regionImageSrc('busan'), plots: templatePlots([4]) },
+  // 지시서(전국 17개 시·도 고화질 2.5D 지도 교체): 서울·부산은 사용자가
+  // 새로 보내준 지역별 개별 고해상도 원본(랜드마크로 식별 — 서울은
+  // 남산타워+한강, 부산은 광안대교+해운대)으로 지도 자체를 교체했다.
+  // 이 두 지역은 그림이 완전히 바뀌었으므로 공유 템플릿 좌표를 쓰지
+  // 않고, 새 그림에 실제로 그려진 초록 빈 부지(노란 울타리 사각형)의
+  // 중심 좌표를 색상 기반 연결요소 분석으로 직접 측정해 전용 좌표를
+  // 썼다 — 부산은 실측 결과 빈 부지가 6개 발견되어(최소 5개 조건을
+  // 넘음) 전부 등록했다.
+  {
+    id: 'seoul',
+    label: '서울특별시',
+    mapSrc: regionImageSrc('seoul'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 49.3, top: 77.3 },
+      { id: 'plot-2', label: '부지 2', left: 32.2, top: 61.4 },
+      { id: 'plot-3', label: '부지 3', left: 81.5, top: 54.1 },
+      { id: 'plot-4', label: '부지 4', left: 27.5, top: 28.4 },
+      { id: 'plot-5', label: '부지 5', left: 64.4, top: 29.2 },
+    ],
+  },
+  {
+    id: 'busan',
+    label: '부산광역시',
+    mapSrc: regionImageSrc('busan'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 27.7, top: 54.1 },
+      { id: 'plot-2', label: '부지 2', left: 78.0, top: 55.9 },
+      { id: 'plot-3', label: '부지 3', left: 65.9, top: 67.6 },
+      { id: 'plot-4', label: '부지 4', left: 44.3, top: 70.8 },
+      { id: 'plot-5', label: '부지 5', left: 69.0, top: 29.1 },
+      { id: 'plot-6', label: '부지 6', left: 32.9, top: 37.3 },
+    ],
+  },
   { id: 'daegu', label: '대구광역시', mapSrc: regionImageSrc('daegu'), plots: templatePlots() },
   { id: 'incheon', label: '인천광역시', mapSrc: regionImageSrc('incheon'), plots: templatePlots() },
   { id: 'gwangju', label: '광주광역시', mapSrc: regionImageSrc('gwangju'), plots: templatePlots() },
