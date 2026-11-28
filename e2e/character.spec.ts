@@ -790,10 +790,110 @@ test('a freshly created character with no building yet walks through the full 2.
   expect(completeBuildingBody?.buildingType).toBe('pharmacy')
   expect(completeBuildingBody?.buildingName).toBe('강남약국')
   expect(completeBuildingBody?.plotId).toBe('plot-3')
+  // 지역을 바꾸지 않았으므로 프로필 주소("서울특별시 ...")에서 추정한
+  // 기본 지역(서울)으로 건설된다(지시서: "프로필 등록 근무 지역을
+  // 기준으로 지도 자동 표시").
+  expect(completeBuildingBody?.regionId).toBe('seoul')
 
   // 완성 확인을 누른 뒤에만 평소 성장 화면(캐릭터 스프라이트)으로 들어간다.
   await expect(page.getByTestId('town-building-screen')).toHaveCount(0)
   await expect(page.getByRole('img', { name: '누리 캐릭터, 대기 중' })).toBeVisible()
+})
+
+// 지시서(전국 17개 지역 2.5D 우리동네 지도): "지역 변경" 버튼으로 다른
+// 지역 지도를 둘러보고, 그 지역의 부지에 건물을 지으면 regionId까지
+// 함께 저장되는지 확인한다 — 지역을 바꾸면 이전 지역에서 고른 부지
+// 선택이 풀리는지(동일 지도 인스턴스 내 중복 점유 방지의 전제)도
+// 함께 검증한다.
+test('changing the viewed region shows that region\'s own map/plots and records the chosen regionId on complete-building', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let completeBuildingBody: Record<string, unknown> | null = null
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ characters: [] }) })
+      return true
+    }
+    if (method === 'POST' && !action) {
+      const body = route.request().postDataJSON() as { companionType: string }
+      const created = {
+        id: 1,
+        user_id: USER.id,
+        companion_type: body.companionType,
+        stage: 'child',
+        profession: 'pharmacist',
+        level: 1,
+        exp: 0,
+        address: null,
+        building_built_at: null,
+        building_type: null,
+        building_name: null,
+        building_plot_id: null,
+        building_region_id: null,
+        created_at: new Date().toISOString(),
+      }
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ character: created }) })
+      return true
+    }
+    if (method === 'POST' && action === 'complete-building') {
+      completeBuildingBody = route.request().postDataJSON() as Record<string, unknown>
+      const updated = {
+        id: 1,
+        user_id: USER.id,
+        companion_type: completeBuildingBody.companionType,
+        stage: 'child',
+        profession: 'pharmacist',
+        level: 1,
+        exp: 0,
+        address: completeBuildingBody.address,
+        building_built_at: new Date().toISOString(),
+        building_type: completeBuildingBody.buildingType,
+        building_name: completeBuildingBody.buildingName,
+        building_plot_id: completeBuildingBody.plotId,
+        building_region_id: completeBuildingBody.regionId,
+        created_at: new Date().toISOString(),
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ character: updated }) })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByTestId('character-create-nuri').click()
+  // 17개 지역 중 어느 것에도 해당하지 않는 자유 입력 — 자동 추정이
+  // 실패하므로 기본 지역(서울)에서 시작한다.
+  await page.getByTestId('opening-profile-region-input').fill('우리 동네')
+  await page.getByTestId('opening-profile-start-button').click()
+  await page.getByTestId('town-building-pick-location-button').click()
+
+  await expect(page.getByTestId('town-building-region-button')).toContainText('서울특별시')
+  const plots = page.getByTestId('town-building-plot')
+  await expect(plots).toHaveCount(5)
+  // 서울에서 부지 1을 먼저 선택해 둔다.
+  await plots.first().click()
+  await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 1')
+
+  // 지역을 부산으로 바꾸면 부산 지도의 부지가 보이고(부산은 1곳이
+  // 겹쳐 제외되어 4개뿐이다), 서울에서 골랐던 선택은 풀린다.
+  await page.getByTestId('town-building-region-button').click()
+  await page.getByTestId('town-building-region-option-busan').click()
+  await expect(page.getByTestId('town-building-region-button')).toContainText('부산광역시')
+  await expect(page.getByTestId('town-building-selected-plot')).toContainText('지도에서 빈 부지를 클릭하세요.')
+  await expect(plots).toHaveCount(4)
+
+  await plots.first().click()
+  await expect(page.getByTestId('town-building-type-pharmacy')).toHaveAttribute('class', /border-yellow-300/)
+  await page.getByTestId('town-building-name-input').fill('부산약국')
+  await page.getByTestId('town-building-start-button').click()
+  await page.getByTestId('town-building-skip-walk-button').click()
+  await expect(page.getByTestId('town-building-complete-message')).toBeVisible({ timeout: 5000 })
+  await page.getByTestId('town-building-complete-button').click()
+
+  await expect.poll(() => completeBuildingBody).toBeTruthy()
+  expect(completeBuildingBody?.regionId).toBe('busan')
+  expect(completeBuildingBody?.plotId).toBe('plot-1')
 })
 
 // 지시서 9번: "서로 다른 부지 선택", "상가/회사/학교 건설" 테스트 —

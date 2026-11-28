@@ -355,7 +355,10 @@ export default function TownBuildingScreen({
                   />
 
                   {viewedRegion.plots.map((plot) => {
-                    const occupied = occupiedPlots.find((p) => p.regionId === viewedRegionId && p.plotId === plot.id)
+                    // 지역 개념이 생기기 전에 지은 기존 건물은
+                    // regionId가 null이다 — 그 시절 지도가 지금의
+                    // 서울 지도이므로 서울로 간주한다(?? DEFAULT_REGION_ID).
+                    const occupied = occupiedPlots.find((p) => (p.regionId ?? DEFAULT_REGION_ID) === viewedRegionId && p.plotId === plot.id)
                     // 다른 캐릭터가 이미 지은 부지는 빈 부지 핀 대신
                     // 실제 건물 그래픽을 보여주고, 클릭(재건설)을 막는다
                     // (지시서 "이미 건설된 부지에는 중복 건설되지 않도록").
@@ -539,7 +542,7 @@ export default function TownBuildingScreen({
           >
             <img src={viewedRegion.mapSrc} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover" />
             {occupiedPlots
-              .filter((plot) => plot.regionId === viewedRegionId)
+              .filter((plot) => (plot.regionId ?? DEFAULT_REGION_ID) === viewedRegionId)
               .map((plot) => (
               <BuildingMarker
                 key={plot.plotId}
