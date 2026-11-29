@@ -6,13 +6,14 @@
 //
 // 부지 좌표는 각 지역 지도 이미지(원본 비율 그대로, object-cover로
 // 표시) 위의 백분율 좌표다. 아직 고화질 개별 원본으로 교체하지 못한
-// 14개 지역(대구~경남, 세종 등)은 공유 템플릿 좌표([[14,68],[30,36],
-// [50,15],[85,32],[85,72]])를 기본으로 쓰고, 겹치는 부지(건물 옥상·
-// 하천·도로와 겹침)만 제외했다 — 무리하게 배치하지 말고 "추가
-// 이미지가 필요한 지역"으로 보고하라는 지시에 따른 것이다(최종
-// 보고서에 지역별 제외 내역을 명시한다). 제주·서울·부산은 실제
-// 고해상도 개별 원본을 받아, 그 그림에 그려진 빈 부지 핀/사각형의
-// 실제 위치를 직접 측정해 전용 좌표를 썼다.
+// 12개 지역(대구·광주·대전·울산·세종·경기·강원·충북·충남·전북·
+// 전남·경남)은 공유 템플릿 좌표([[14,68],[30,36],[50,15],[85,32],
+// [85,72]])를 기본으로 쓰고, 겹치는 부지(건물 옥상·하천·도로와
+// 겹침)만 제외했다 — 무리하게 배치하지 말고 "추가 이미지가 필요한
+// 지역"으로 보고하라는 지시에 따른 것이다(최종 보고서에 지역별
+// 제외 내역을 명시한다). 제주·서울·부산·인천·경북은 실제 고해상도
+// 개별 원본을 받아, 그 그림에 그려진 빈 부지 핀/사각형의 실제
+// 위치를 직접 측정해 전용 좌표를 썼다.
 
 export interface TownPlot {
   id: string
@@ -91,7 +92,20 @@ export const TOWN_REGIONS: TownRegion[] = [
     ],
   },
   { id: 'daegu', label: '대구광역시', mapSrc: regionImageSrc('daegu'), plots: templatePlots() },
-  { id: 'incheon', label: '인천광역시', mapSrc: regionImageSrc('incheon'), plots: templatePlots() },
+  // 인천: 고해상도 개별 원본(강화대교+강화산성+갯벌+쌍농지 랜드마크로
+  // 식별)으로 교체 — 실측 좌표 5곳.
+  {
+    id: 'incheon',
+    label: '인천광역시',
+    mapSrc: regionImageSrc('incheon'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 34.7, top: 60.0 },
+      { id: 'plot-2', label: '부지 2', left: 71.4, top: 64.2 },
+      { id: 'plot-3', label: '부지 3', left: 87.0, top: 41.2 },
+      { id: 'plot-4', label: '부지 4', left: 38.3, top: 30.9 },
+      { id: 'plot-5', label: '부지 5', left: 72.2, top: 25.2 },
+    ],
+  },
   { id: 'gwangju', label: '광주광역시', mapSrc: regionImageSrc('gwangju'), plots: templatePlots() },
   { id: 'daejeon', label: '대전광역시', mapSrc: regionImageSrc('daejeon'), plots: templatePlots() },
   { id: 'ulsan', label: '울산광역시', mapSrc: regionImageSrc('ulsan'), plots: templatePlots([1]) },
@@ -102,7 +116,22 @@ export const TOWN_REGIONS: TownRegion[] = [
   { id: 'chungnam', label: '충청남도', mapSrc: regionImageSrc('chungnam'), plots: templatePlots() },
   { id: 'jeonbuk', label: '전라북도', mapSrc: regionImageSrc('jeonbuk'), plots: templatePlots() },
   { id: 'jeonnam', label: '전라남도', mapSrc: regionImageSrc('jeonnam'), plots: templatePlots([1, 2]) },
-  { id: 'gyeongbuk', label: '경상북도', mapSrc: regionImageSrc('gyeongbuk'), plots: templatePlots() },
+  // 경상북도: 고해상도 개별 원본(경주 고분+한옥 궁문+석탑 랜드마크로
+  // 식별)으로 교체 — 색상 기반 연결요소 분석에서 후보가 7개 나왔지만
+  // 그중 2개(신라 고분 봉분)는 실제로는 건설 불가능한 지형이라
+  // 스크린샷으로 확인 후 제외, 남은 5곳만 실측 좌표로 등록했다.
+  {
+    id: 'gyeongbuk',
+    label: '경상북도',
+    mapSrc: regionImageSrc('gyeongbuk'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 49.1, top: 80.2 },
+      { id: 'plot-2', label: '부지 2', left: 28.0, top: 61.8 },
+      { id: 'plot-3', label: '부지 3', left: 26.9, top: 28.1 },
+      { id: 'plot-4', label: '부지 4', left: 80.6, top: 47.2 },
+      { id: 'plot-5', label: '부지 5', left: 70.5, top: 26.5 },
+    ],
+  },
   { id: 'gyeongnam', label: '경상남도', mapSrc: regionImageSrc('gyeongnam'), plots: templatePlots([4]) },
   {
     id: 'jeju',
