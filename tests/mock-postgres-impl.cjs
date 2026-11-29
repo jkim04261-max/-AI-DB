@@ -472,6 +472,7 @@ function sql(strings, ...values) {
           building_type: row.building_type ?? null,
           building_name: row.building_name ?? null,
           building_plot_id: row.building_plot_id ?? null,
+          building_region_id: row.building_region_id ?? null,
           created_at: new Date().toISOString(),
         },
       ],
@@ -483,11 +484,11 @@ function sql(strings, ...values) {
   // with "UPDATE characters" but this one's SET clause is "SET address =
   // COALESCE(...), building_built_at = COALESCE(...), building_type =
   // COALESCE(...), building_name = COALESCE(...), building_plot_id =
-  // COALESCE(...)" and binds [address, buildingType, buildingName,
-  // plotId, characterId, userId] instead of [profession,
-  // customProfessionLabel, userId, companionType]. ---
+  // COALESCE(...), building_region_id = COALESCE(...)" and binds [address,
+  // buildingType, buildingName, plotId, regionId, characterId, userId]
+  // instead of [profession, customProfessionLabel, userId, companionType]. ---
   if (has(text, 'UPDATE characters', 'SET address = COALESCE')) {
-    const [address, buildingType, buildingName, plotId, characterId, userId] = values
+    const [address, buildingType, buildingName, plotId, regionId, characterId, userId] = values
     const row = state.characters.find((c) => c.id === characterId && c.user_id === userId)
     if (!row) return Promise.resolve({ rows: [] })
     row.address = address ?? row.address ?? null
@@ -495,6 +496,7 @@ function sql(strings, ...values) {
     row.building_type = row.building_type ?? buildingType ?? null
     row.building_name = row.building_name ?? buildingName ?? null
     row.building_plot_id = row.building_plot_id ?? plotId ?? null
+    row.building_region_id = row.building_region_id ?? regionId ?? null
     return Promise.resolve({
       rows: [
         {
@@ -516,6 +518,7 @@ function sql(strings, ...values) {
           building_type: row.building_type ?? null,
           building_name: row.building_name ?? null,
           building_plot_id: row.building_plot_id ?? null,
+          building_region_id: row.building_region_id ?? null,
           created_at: new Date().toISOString(),
         },
       ],
@@ -629,6 +632,7 @@ function sql(strings, ...values) {
           building_type: row.building_type ?? null,
           building_name: row.building_name ?? null,
           building_plot_id: row.building_plot_id ?? null,
+          building_region_id: row.building_region_id ?? null,
           created_at: now,
         },
       ],
@@ -665,6 +669,7 @@ function sql(strings, ...values) {
               building_type: row.building_type ?? null,
               building_name: row.building_name ?? null,
               building_plot_id: row.building_plot_id ?? null,
+              building_region_id: row.building_region_id ?? null,
               created_at: now,
             },
           ]
@@ -697,6 +702,7 @@ function sql(strings, ...values) {
         building_type: c.building_type ?? null,
         building_name: c.building_name ?? null,
         building_plot_id: c.building_plot_id ?? null,
+        building_region_id: c.building_region_id ?? null,
         created_at: now,
       }))
     return Promise.resolve({ rows })
@@ -731,6 +737,7 @@ function sql(strings, ...values) {
       building_type: null,
       building_name: null,
       building_plot_id: null,
+      building_region_id: null,
     })
     return Promise.resolve({
       rows: [
@@ -753,6 +760,7 @@ function sql(strings, ...values) {
           building_type: null,
           building_name: null,
           building_plot_id: null,
+          building_region_id: null,
           created_at: now,
         },
       ],

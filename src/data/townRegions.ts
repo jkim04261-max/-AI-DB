@@ -1,0 +1,192 @@
+// 지시서(전국 17개 지역 2.5D 우리동네 지도 및 선택 부지 건물 건설):
+// 지역별 지도 자산(public/assets/town/regions/*.webp)과 부지 좌표를
+// 담는 설정 데이터. 향후 국가→광역→시·군·구→읍·면·동 구조로
+// 확장할 때도 이 배열에 항목을 추가/세분화하기만 하면 되도록,
+// 지역 하나당 {id, label, mapSrc, plots}만 갖는 평평한 구조로 둔다.
+//
+// 부지 좌표는 각 지역 지도 이미지(원본 비율 그대로, object-cover로
+// 표시) 위의 백분율 좌표다. 아직 고화질 개별 원본으로 교체하지 못한
+// 10개 지역(대구·광주·세종·경기·강원·충북·충남·전북·전남·경남)은
+// 공유 템플릿 좌표([[14,68],[30,36],[50,15],[85,32],[85,72]])를
+// 기본으로 쓰고, 겹치는 부지(건물 옥상·하천·도로와 겹침)만
+// 제외했다 — 무리하게 배치하지 말고 "추가 이미지가 필요한 지역"으로
+// 보고하라는 지시에 따른 것이다(최종 보고서에 지역별 제외 내역을
+// 명시한다). 제주·서울·부산·인천·경북·대전·울산은 실제 고해상도
+// 개별 원본을 받아, 그 그림에 그려진 빈 부지 핀/사각형의 실제
+// 위치를 직접 측정해 전용 좌표를 썼다.
+
+export interface TownPlot {
+  id: string
+  label: string
+  left: number
+  top: number
+}
+
+export interface TownRegion {
+  id: string
+  label: string
+  mapSrc: string
+  plots: TownPlot[]
+}
+
+const SHARED_TEMPLATE: [number, number][] = [
+  [14, 68],
+  [30, 36],
+  [50, 15],
+  [85, 32],
+  [85, 72],
+]
+
+function templatePlots(excludeIndexes: number[] = []): TownPlot[] {
+  return SHARED_TEMPLATE.map((_, i) => i)
+    .filter((i) => !excludeIndexes.includes(i))
+    .map((i) => ({
+      id: `plot-${i + 1}`,
+      label: `부지 ${i + 1}`,
+      left: SHARED_TEMPLATE[i][0],
+      top: SHARED_TEMPLATE[i][1],
+    }))
+}
+
+// 17개 지역 지도는 public/assets/town/regions/*.webp에 있다 — Vite가
+// 빌드 타임에 처리하는 src/assets 자산과 달리, public/ 밑의 파일은
+// 그대로 복사되어 고정된 절대 경로로 서빙된다. 화면은 이 중 현재
+// 선택된 지역 하나만 <img loading="lazy">로 렌더링하므로(지시서
+// "현재 선택된 지역의 지도만 로딩"), 17장을 한꺼번에 내려받지 않는다.
+function regionImageSrc(fileBase: string): string {
+  return `/assets/town/regions/${fileBase}.webp`
+}
+
+export const TOWN_REGIONS: TownRegion[] = [
+  // 지시서(전국 17개 시·도 고화질 2.5D 지도 교체): 서울·부산은 사용자가
+  // 새로 보내준 지역별 개별 고해상도 원본(랜드마크로 식별 — 서울은
+  // 남산타워+한강, 부산은 광안대교+해운대)으로 지도 자체를 교체했다.
+  // 이 두 지역은 그림이 완전히 바뀌었으므로 공유 템플릿 좌표를 쓰지
+  // 않고, 새 그림에 실제로 그려진 초록 빈 부지(노란 울타리 사각형)의
+  // 중심 좌표를 색상 기반 연결요소 분석으로 직접 측정해 전용 좌표를
+  // 썼다 — 부산은 실측 결과 빈 부지가 6개 발견되어(최소 5개 조건을
+  // 넘음) 전부 등록했다.
+  {
+    id: 'seoul',
+    label: '서울특별시',
+    mapSrc: regionImageSrc('seoul'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 49.3, top: 77.3 },
+      { id: 'plot-2', label: '부지 2', left: 32.2, top: 61.4 },
+      { id: 'plot-3', label: '부지 3', left: 81.5, top: 54.1 },
+      { id: 'plot-4', label: '부지 4', left: 27.5, top: 28.4 },
+      { id: 'plot-5', label: '부지 5', left: 64.4, top: 29.2 },
+    ],
+  },
+  {
+    id: 'busan',
+    label: '부산광역시',
+    mapSrc: regionImageSrc('busan'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 27.7, top: 54.1 },
+      { id: 'plot-2', label: '부지 2', left: 78.0, top: 55.9 },
+      { id: 'plot-3', label: '부지 3', left: 65.9, top: 67.6 },
+      { id: 'plot-4', label: '부지 4', left: 44.3, top: 70.8 },
+      { id: 'plot-5', label: '부지 5', left: 69.0, top: 29.1 },
+      { id: 'plot-6', label: '부지 6', left: 32.9, top: 37.3 },
+    ],
+  },
+  { id: 'daegu', label: '대구광역시', mapSrc: regionImageSrc('daegu'), plots: templatePlots() },
+  // 인천: 고해상도 개별 원본(강화대교+강화산성+갯벌+쌍농지 랜드마크로
+  // 식별)으로 교체 — 실측 좌표 5곳.
+  {
+    id: 'incheon',
+    label: '인천광역시',
+    mapSrc: regionImageSrc('incheon'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 34.7, top: 60.0 },
+      { id: 'plot-2', label: '부지 2', left: 71.4, top: 64.2 },
+      { id: 'plot-3', label: '부지 3', left: 87.0, top: 41.2 },
+      { id: 'plot-4', label: '부지 4', left: 38.3, top: 30.9 },
+      { id: 'plot-5', label: '부지 5', left: 72.2, top: 25.2 },
+    ],
+  },
+  { id: 'gwangju', label: '광주광역시', mapSrc: regionImageSrc('gwangju'), plots: templatePlots() },
+  // 대전: 고해상도 개별 원본(과학돔+원자 기호 건물+식물원 온실, 엑스포
+  // 과학공원 연상 랜드마크로 식별)으로 교체 — 실측 좌표 5곳.
+  {
+    id: 'daejeon',
+    label: '대전광역시',
+    mapSrc: regionImageSrc('daejeon'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 40.4, top: 74.0 },
+      { id: 'plot-2', label: '부지 2', left: 27.5, top: 58.2 },
+      { id: 'plot-3', label: '부지 3', left: 74.4, top: 52.7 },
+      { id: 'plot-4', label: '부지 4', left: 70.2, top: 34.7 },
+      { id: 'plot-5', label: '부지 5', left: 32.1, top: 35.8 },
+    ],
+  },
+  // 울산: 고해상도 개별 원본(고래 동상+석유화학단지+항만, 장생포
+  // 연상 랜드마크로 식별)으로 교체 — 실측 좌표 5곳.
+  {
+    id: 'ulsan',
+    label: '울산광역시',
+    mapSrc: regionImageSrc('ulsan'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 55.6, top: 74.6 },
+      { id: 'plot-2', label: '부지 2', left: 24.5, top: 60.6 },
+      { id: 'plot-3', label: '부지 3', left: 80.6, top: 60.8 },
+      { id: 'plot-4', label: '부지 4', left: 73.1, top: 33.3 },
+      { id: 'plot-5', label: '부지 5', left: 30.6, top: 33.4 },
+    ],
+  },
+  { id: 'sejong', label: '세종특별자치시', mapSrc: regionImageSrc('sejong'), plots: templatePlots() },
+  { id: 'gyeonggi', label: '경기도', mapSrc: regionImageSrc('gyeonggi'), plots: templatePlots() },
+  { id: 'gangwon', label: '강원도', mapSrc: regionImageSrc('gangwon'), plots: templatePlots() },
+  { id: 'chungbuk', label: '충청북도', mapSrc: regionImageSrc('chungbuk'), plots: templatePlots([1]) },
+  { id: 'chungnam', label: '충청남도', mapSrc: regionImageSrc('chungnam'), plots: templatePlots() },
+  { id: 'jeonbuk', label: '전라북도', mapSrc: regionImageSrc('jeonbuk'), plots: templatePlots() },
+  { id: 'jeonnam', label: '전라남도', mapSrc: regionImageSrc('jeonnam'), plots: templatePlots([1, 2]) },
+  // 경상북도: 고해상도 개별 원본(경주 고분+한옥 궁문+석탑 랜드마크로
+  // 식별)으로 교체 — 색상 기반 연결요소 분석에서 후보가 7개 나왔지만
+  // 그중 2개(신라 고분 봉분)는 실제로는 건설 불가능한 지형이라
+  // 스크린샷으로 확인 후 제외, 남은 5곳만 실측 좌표로 등록했다.
+  {
+    id: 'gyeongbuk',
+    label: '경상북도',
+    mapSrc: regionImageSrc('gyeongbuk'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 49.1, top: 80.2 },
+      { id: 'plot-2', label: '부지 2', left: 28.0, top: 61.8 },
+      { id: 'plot-3', label: '부지 3', left: 26.9, top: 28.1 },
+      { id: 'plot-4', label: '부지 4', left: 80.6, top: 47.2 },
+      { id: 'plot-5', label: '부지 5', left: 70.5, top: 26.5 },
+    ],
+  },
+  { id: 'gyeongnam', label: '경상남도', mapSrc: regionImageSrc('gyeongnam'), plots: templatePlots([4]) },
+  {
+    id: 'jeju',
+    label: '제주특별자치도',
+    mapSrc: regionImageSrc('jeju'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 55.7, top: 68.8 },
+      { id: 'plot-2', label: '부지 2', left: 28.8, top: 57.1 },
+      { id: 'plot-3', label: '부지 3', left: 28.3, top: 24.2 },
+      { id: 'plot-4', label: '부지 4', left: 74.2, top: 24.2 },
+      { id: 'plot-5', label: '부지 5', left: 78.1, top: 52.0 },
+    ],
+  },
+]
+
+export const DEFAULT_REGION_ID = 'seoul'
+
+export function townRegionById(regionId: string | null | undefined): TownRegion | null {
+  if (!regionId) return null
+  return TOWN_REGIONS.find((r) => r.id === regionId) ?? null
+}
+
+// 프로필의 자유 입력 "지역/주소" 문구에서 17개 지역 중 하나를
+// 최선으로 추정한다(완전 자동 연동용 구조화 필드가 아직 없으므로
+// best-effort 매칭) — 못 찾으면 null(화면이 지역 선택을 보여준다).
+export function guessRegionIdFromAddress(address: string | null | undefined): string | null {
+  if (!address) return null
+  const text = address.trim()
+  if (!text) return null
+  const found = TOWN_REGIONS.find((r) => text.includes(r.label) || text.includes(r.label.replace(/(특별시|광역시|특별자치시|특별자치도|도)$/, '')))
+  return found?.id ?? null
+}
