@@ -1,5 +1,7 @@
 import { BUILDING_TYPE_LABEL, type BuildingType } from './buildingTypes'
+import type { ProfessionId } from './characterProfessions'
 import { DEFAULT_SCENE, type SceneTheme } from './growthScenes'
+import { resolveJobBackgroundCategory, sceneForJobBackgroundCategory } from './jobBackgroundCategories'
 import storePc from '../assets/grow/town/interiors/store-interior-pc.webp'
 import storeMobile from '../assets/grow/town/interiors/store-interior-mobile.webp'
 import officePc from '../assets/grow/town/interiors/office-interior-pc.webp'
@@ -64,4 +66,27 @@ export function sceneForBuilding(buildingType: BuildingType | null): SceneTheme 
     backgroundImageSrcSet: `${mobile} 960w, ${pc} 1600w`,
     backgroundImageSizes: '100vw',
   }
+}
+
+// 지시서(누리AI 키우기 직업군별 배경 자동 적용 개선): 건물 유형이
+// 이미 뚜렷하게 맞는 8종(상가·회사·학교·병원·약국·공장·종교시설·
+// 식당)이면 지금까지처럼 그 건물의 내부 이미지를 그대로 쓴다 — 이미
+// 정확히 맞는 기존 동작을 바꾸지 않는다. 건물 정보가 없거나(null)
+// "기타 건물"(other, 어떤 직업에도 맞지 않아 집 모양 이미지가 뜨던
+// 자리)을 지은 경우에만, 직업·근무지(건물명) 기준 배경 카테고리로
+// 다시 판단한다 — 예: 개그맨이 MBC 방송국을 "기타 건물"로 지었다면
+// 방송국 카테고리로 분류되고, 아직 방송국 전용 이미지가 없으므로
+// 집처럼 보이는 other-interior 대신 중립적인 마법진 도서관을 보여준다.
+export function sceneForCharacterBackground(params: {
+  buildingType: BuildingType | null
+  profession: ProfessionId | null
+  customProfessionLabel: string | null
+  buildingName: string | null
+}): SceneTheme {
+  const { buildingType, profession, customProfessionLabel, buildingName } = params
+  if (buildingType && buildingType !== 'other') {
+    return sceneForBuilding(buildingType)
+  }
+  const category = resolveJobBackgroundCategory(profession, customProfessionLabel, buildingName)
+  return sceneForJobBackgroundCategory(category)
 }
