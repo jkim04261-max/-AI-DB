@@ -766,14 +766,28 @@ test('a freshly created character with no building yet walks through the full 2.
   // skip 클릭 뒤에는 다시 읽지 않는다.
   const walker = page.getByTestId('town-building-walking-character')
   await expect(walker).toBeVisible({ timeout: 5000 })
-  const startLeft = await walker.evaluate((el) => el.style.left)
-  expect(startLeft).toBe('6%')
+  // 출발 프레임(data-walk-phase="start")은 아주 짧게(60ms) 유지되다가
+  // 바로 1단계(road)로 넘어가므로, 고정된 style 값을 경합성 있게
+  // 읽기보다는 뒤이은 phase 전환 자체(아래)로 "실제로 움직였는지"를
+  // 검증한다.
 
   // 긴급 수정 지시서: "완성 문구만 표시하지 말고 부지 위에 실제 건물
   // 그래픽을 배치하라" — 걷는 동안 목적지 부지에 이미 간판이 달린
   // 실제 건물 그림이 서 있어야 한다("빈 부지 그대로"가 아니어야 함).
   await expect(page.getByTestId('town-building-placed')).toBeVisible()
   await expect(page.getByTestId('town-building-placed-sign')).toContainText('강남약국')
+
+  // 지시서(누리·두리 걷기 애니메이션 구현): 목적지까지 대각선 직선이
+  // 아니라 ①도로를 따라 좌우로 걷고(road) ②그 자리에서 수직으로
+  // 다가가는(approach) 2단계로 움직인다 — 건물이 모여 있는 영역을
+  // 가로지르지 않기 위함이다. 1단계 동안에는 세로 위치(top)가
+  // 도로(92%)에 고정돼 있어야 한다.
+  await expect(walker).toHaveAttribute('data-walk-phase', 'road', { timeout: 2000 })
+  expect(await walker.evaluate((el) => el.style.top)).toBe('92%')
+  await expect(walker).toHaveAttribute('data-walk-phase', 'approach', { timeout: 3000 })
+  // 2단계(approach)에서는 목적지 부지의 세로 위치로 다가간다 — 부지
+  // 3(plot-3)의 top은 townRegions.ts의 서울 좌표 그대로다.
+  expect(await walker.evaluate((el) => el.style.top)).not.toBe('92%')
 
   await page.getByTestId('town-building-skip-walk-button').click()
 

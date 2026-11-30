@@ -208,18 +208,42 @@ export default function TownBuildingScreen({
   }, [step])
 
   // 'walking' 단계 — 캐릭터가 동네 도로를 따라 선택한 부지까지 실제로
-  // 좌우로 이동한다(지시서 3번: "화면 중앙에서 제자리로 움직이거나
-  // 버튼 클릭 즉시 전환되는 방식은 완료로 인정하지 않는다"). 출발
-  // 지점(왼쪽 가장자리, 인도 위)에서 목적지(선택한 부지)까지 2.4초
-  // 동안 translateX로 가로질러 걷고, 도착하면 'entering'(건물 외부 전체
-  // 화면 → 문 안으로 들어가는 연출)으로 넘어간다. "애니메이션
-  // 건너뛰기"를 누르면 즉시 'entering'으로 넘어간다.
+  // 이동한다(지시서 3번: "화면 중앙에서 제자리로 움직이거나 버튼 클릭
+  // 즉시 전환되는 방식은 완료로 인정하지 않는다").
+  //
+  // 지시서(누리·두리 걷기 애니메이션 구현): 부지가 50~60개로 늘어난
+  // 뒤에는(fix/town-plot-expansion) 출발점에서 목적지까지 대각선
+  // 직선으로 걸으면 중간에 다른 건물들을 그대로 관통하는 것처럼
+  // 보인다. 3D 엔진이나 실제 충돌 판정 없이도 "건물을 뚫고 지나가지
+  // 않는 것처럼" 보이게 하는 가장 단순한 방법은, 모든 부지보다 아래
+  // 쪽에 있는 가상의 "도로"(ROAD_TOP)를 하나 두고 2단계로 걷는 것이다:
+  // 1단계(road) — 도로를 따라 좌우로 걸어 목적지와 같은 가로 위치까지
+  // 간다. 2단계(approach) — 그 자리에서 도로를 벗어나 목적지 부지까지
+  // 수직으로 다가간다. 두 구간 다 부지들이 모여 있는 영역을 가로지르지
+  // 않으므로, 완벽한 경로탐색은 아니지만 건물을 관통하지 않는다.
   const WALK_START_LEFT = 6
+  const ROAD_TOP = 92
   const WALK_DURATION_MS = 2400
+  // 처음 한 프레임은 출발 지점에 transition 없이 그대로 멈춰 있다가
+  // (CSS transition은 "값이 실제로 바뀔 때"만 재생되므로, 마운트
+  // 직후 바로 목적지 값으로 렌더링하면 아예 애니메이션 없이 순간
+  // 이동해 버린다) 이 지연 이후에야 목적지로 값을 바꿔 1단계(road)
+  // 이동을 재생한다.
+  const WALK_START_DELAY_MS = 60
+  const WALK_ROAD_MS = Math.round(WALK_DURATION_MS * 0.6)
+  const WALK_APPROACH_MS = WALK_DURATION_MS - WALK_ROAD_MS
+  const [walkPhase, setWalkPhase] = useState<'start' | 'road' | 'approach'>('start')
   const walkTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     if (step !== 'walking' || skipWalking) return
-    walkTimeoutRef.current = setTimeout(() => setStep('entering'), WALK_DURATION_MS)
+    setWalkPhase('start')
+    walkTimeoutRef.current = setTimeout(() => {
+      setWalkPhase('road')
+      walkTimeoutRef.current = setTimeout(() => {
+        setWalkPhase('approach')
+        walkTimeoutRef.current = setTimeout(() => setStep('entering'), WALK_APPROACH_MS)
+      }, WALK_ROAD_MS)
+    }, WALK_START_DELAY_MS)
     return () => {
       if (walkTimeoutRef.current) clearTimeout(walkTimeoutRef.current)
     }
@@ -255,6 +279,10 @@ export default function TownBuildingScreen({
 
   const walkTargetLeft = selectedPlot ? selectedPlot.left : 50
   const walkTargetTop = selectedPlot ? selectedPlot.top : 70
+  // 이동 방향에 따라 캐릭터가 좌우로 자연스럽게 반전된다(지시서) —
+  // 1단계(road)에서 걷는 가로 방향을 기준으로 정하고, 2단계(approach,
+  // 수직 이동)에서는 그 방향을 그대로 유지한다.
+  const walkFacingRight = walkTargetLeft >= WALK_START_LEFT
 
   return (
     <div
@@ -589,20 +617,48 @@ export default function TownBuildingScreen({
                 문구만 표시하지 말고 지도 위에 실제 건물을 배치). */}
             <BuildingMarker left={walkTargetLeft} top={walkTargetTop} buildingType={buildingType} buildingName={buildingName || nameFieldLabel} />
 
-            {/* 지시서(1단계 PR #156) 6번: 제자리 바운스가 아니라 실제
-                좌우 이동 — 도로/인도를 따라 출발지(왼쪽)에서 목적지
-                (선택한 부지)까지 translateX로 걸어간다. 이동 방향에
-                따라 scaleX로 좌우 반전한다. */}
+            {/* 지시서(누리·두리 걷기 애니메이션 구현): 대각선 직선이
+                아니라 2단계로 걷는다 — ①도로(ROAD_TOP)를 따라 좌우로
+                걸어 목적지와 같은 가로 위치까지 간 뒤, ②그 자리에서
+                목적지 부지까지 수직으로 다가간다(건물이 모여 있는
+                영역을 가로지르지 않기 위함). 이동 방향(가로 이동 중)에
+                따라 scaleX로 좌우 반전하고, 수직 이동 구간에서는 그
+                방향을 그대로 유지한다. */}
             <div
               data-testid="town-building-walking-character"
-              className="absolute h-20 w-20 transition-all ease-linear sm:h-28 sm:w-28"
-              style={{
-                left: `${skipWalking ? walkTargetLeft : WALK_START_LEFT}%`,
-                top: `${walkTargetTop}%`,
-                transitionDuration: skipWalking ? '0ms' : `${WALK_DURATION_MS}ms`,
-                transform: `translate(-50%, -20%) scaleX(${walkTargetLeft >= WALK_START_LEFT ? 1 : -1})`,
-                transitionProperty: 'left',
-              }}
+              data-walk-phase={walkPhase}
+              className="absolute h-20 w-20 ease-linear sm:h-28 sm:w-28"
+              style={
+                skipWalking
+                  ? {
+                      left: `${walkTargetLeft}%`,
+                      top: `${walkTargetTop}%`,
+                      transitionDuration: '0ms',
+                      transform: `translate(-50%, -20%) scaleX(${walkFacingRight ? 1 : -1})`,
+                    }
+                  : walkPhase === 'start'
+                    ? {
+                        left: `${WALK_START_LEFT}%`,
+                        top: `${ROAD_TOP}%`,
+                        transitionDuration: '0ms',
+                        transform: `translate(-50%, -20%) scaleX(${walkFacingRight ? 1 : -1})`,
+                      }
+                    : walkPhase === 'road'
+                      ? {
+                          left: `${walkTargetLeft}%`,
+                          top: `${ROAD_TOP}%`,
+                          transitionProperty: 'left',
+                          transitionDuration: `${WALK_ROAD_MS}ms`,
+                          transform: `translate(-50%, -20%) scaleX(${walkFacingRight ? 1 : -1})`,
+                        }
+                      : {
+                          left: `${walkTargetLeft}%`,
+                          top: `${walkTargetTop}%`,
+                          transitionProperty: 'top',
+                          transitionDuration: `${WALK_APPROACH_MS}ms`,
+                          transform: `translate(-50%, -20%) scaleX(${walkFacingRight ? 1 : -1})`,
+                        }
+              }
             >
               <img
                 src={walkingSrc}
