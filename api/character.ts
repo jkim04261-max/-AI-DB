@@ -2124,6 +2124,27 @@ async function handleCompleteBuilding(req: VercelRequest, res: VercelResponse, u
       return
     }
 
+    // 지시서(가상 마을 건설 부지 확장): 같은 사용자의 누리·두리가 같은
+    // 소형 부지에 동시에 건설하지 않도록 서버에서도 검증한다 — 아직
+    // 이 캐릭터 자신의 건물이 없을 때(최초 건설 시도)만 검사한다.
+    // 이미 건물이 있으면(character.building_built_at) 아래 UPDATE가
+    // 어차피 COALESCE라 plotId를 바꾸지 않으므로 검사가 필요 없다.
+    // (지시서 8번과 달리, 캐릭터마다 독립된 1인용 마을이라 다른
+    // 사용자의 건물과는 애초에 부지를 공유하지 않는다 — 회원 간
+    // 마을 공유는 이번 작업 범위 밖이다.)
+    if (!character.building_built_at && normalizedPlotId && normalizedRegionId) {
+      const conflict = await sql<{ id: number }>`
+        SELECT id FROM characters
+        WHERE user_id = ${userId} AND id != ${character.id}
+          AND building_plot_id = ${normalizedPlotId} AND building_region_id = ${normalizedRegionId}
+        LIMIT 1
+      `
+      if (conflict.rows[0]) {
+        res.status(409).json({ error: '이미 다른 캐릭터가 건설한 부지예요. 다른 부지를 선택해주세요.' })
+        return
+      }
+    }
+
     const updated = await sql<CharacterRow>`
       UPDATE characters
       SET address = COALESCE(${normalizedAddress ?? null}, address),

@@ -20,6 +20,11 @@ export interface TownPlot {
   label: string
   left: number
   top: number
+  // 지시서(가상 마을 부지 확장): 이 소형 부지가 속한 원래 대형 부지의
+  // id — 같은 largePlotGroup끼리는 서로 가까이 붙어 있으므로, 향후
+  // "이웃 부지" 관련 로직(예: 같은 구역끼리 도로 공유)에 쓸 수 있게
+  // 남겨둔다. 지금은 렌더링에 쓰지 않는다.
+  largePlotGroup: string
 }
 
 export interface TownRegion {
@@ -27,6 +32,50 @@ export interface TownRegion {
   label: string
   mapSrc: string
   plots: TownPlot[]
+}
+
+// 지시서(가상 마을 건설 부지 확장): 기존 대형 부지 1개를 소형 부지
+// 10개로 쪼갠다 — 새 지도 그림을 그리지 않고 기존 2.5D 지도·좌표
+// 체계를 그대로 유지하면서(지시서 "기존 지도 및 그래픽 유지"),
+// 대형 부지의 원래 좌표를 중심으로 2행×5열의 작은 격자를 배치한다.
+// 첫 번째 소형 부지(offsets[0])는 원래 대형 부지와 정확히 같은
+// id·좌표를 쓴다 — 이미 그 좌표로 건설된 기존 캐릭터의
+// building_plot_id가 그대로 유효해야 하기 때문이다(지시서 "이미
+// 건설된 건물의 위치·소유권·등록 정보 보존", 하위 호환).
+// 간격(가로 %p, 세로 %p)은 모든 지역 지도에 공통 적용되는 값이라
+// 지도마다 빈 공터의 실제 폭이 달라, 일부 지역에서는 소형 부지가
+// 도로·다른 건물과 시각적으로 겹칠 수 있다 — 추후 지역별 실측
+// 좌표로 보정이 필요하면 이 간격만 좁히면 된다(최종 보고서에
+// 명시한다).
+const SUBPLOT_OFFSETS: [number, number][] = [
+  [0, -2],
+  [-6, -2],
+  [-3, -2],
+  [3, -2],
+  [6, -2],
+  [-6, 2],
+  [-3, 2],
+  [0, 2],
+  [3, 2],
+  [6, 2],
+]
+
+function clampPercent(value: number): number {
+  return Math.min(97, Math.max(3, value))
+}
+
+// 대형 부지 배열(기존 5~6곳)을 각각 소형 부지 10개로 쪼갠다 — 지역당
+// 최대 50~60개(지시서 "대형 부지 5개 기준 최대 50개")가 된다.
+function subdivideLargePlots(largePlots: LargeTownPlot[]): TownPlot[] {
+  return largePlots.flatMap((large) =>
+    SUBPLOT_OFFSETS.map(([dx, dy], i) => ({
+      id: i === 0 ? large.id : `${large.id}-${i + 1}`,
+      label: i === 0 ? large.label : `${large.label}-${i + 1}`,
+      left: clampPercent(large.left + dx),
+      top: clampPercent(large.top + dy),
+      largePlotGroup: large.id,
+    })),
+  )
 }
 
 const SHARED_TEMPLATE: [number, number][] = [
@@ -37,7 +86,11 @@ const SHARED_TEMPLATE: [number, number][] = [
   [85, 72],
 ]
 
-function templatePlots(excludeIndexes: number[] = []): TownPlot[] {
+// 소형 부지로 쪼개기 전의 "대형 부지" 1개 — 지금까지 이 파일에 쓰던
+// 좌표 그대로다(largePlotGroup이 없을 뿐).
+type LargeTownPlot = Omit<TownPlot, 'largePlotGroup'>
+
+function templatePlots(excludeIndexes: number[] = []): LargeTownPlot[] {
   return SHARED_TEMPLATE.map((_, i) => i)
     .filter((i) => !excludeIndexes.includes(i))
     .map((i) => ({
@@ -57,7 +110,7 @@ function regionImageSrc(fileBase: string): string {
   return `/assets/town/regions/${fileBase}.webp`
 }
 
-export const TOWN_REGIONS: TownRegion[] = [
+const TOWN_REGIONS_RAW: { id: string; label: string; mapSrc: string; plots: LargeTownPlot[] }[] = [
   // 지시서(전국 17개 시·도 고화질 2.5D 지도 교체): 서울·부산은 사용자가
   // 새로 보내준 지역별 개별 고해상도 원본(랜드마크로 식별 — 서울은
   // 남산타워+한강, 부산은 광안대교+해운대)으로 지도 자체를 교체했다.
@@ -172,6 +225,14 @@ export const TOWN_REGIONS: TownRegion[] = [
     ],
   },
 ]
+
+// 지시서(가상 마을 건설 부지 확장): 위 대형 부지 배열은 그대로 두고,
+// 실제로 화면에 쓰는 TOWN_REGIONS만 각 지역의 대형 부지를 10개씩
+// 소형 부지로 쪼개 내보낸다.
+export const TOWN_REGIONS: TownRegion[] = TOWN_REGIONS_RAW.map((region) => ({
+  ...region,
+  plots: subdivideLargePlots(region.plots),
+}))
 
 export const DEFAULT_REGION_ID = 'seoul'
 

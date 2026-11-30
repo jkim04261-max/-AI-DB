@@ -283,6 +283,70 @@ async function run() {
     }
   }
 
+  // --- 지시서(가상 마을 건설 부지 확장): 같은 사용자의 누리·두리가
+  // 같은 소형 부지(regionId+plotId)에 동시에 건설하지 못하도록 서버가
+  // 검증한다. ---
+  {
+    mock.seedUser(21, { email: 'iris@test.com' })
+    const irisCookie = cookieHeaderFor(auth, 21, 0, 'iris@test.com')
+    const irisReq = (overrides = {}) => ({ headers: { cookie: irisCookie }, ...overrides })
+
+    await characterHandler(irisReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+    await characterHandler(irisReq({ method: 'POST', body: { companionType: 'duri' } }), mockRes())
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        irisReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'nuri', address: '서울시', buildingType: 'office', buildingName: '누리오피스', plotId: 'plot-1-2', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '누리가 plot-1-2에 처음 건설하면 성공한다 (200)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        irisReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-1-2', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 409, '두리가 누리와 같은 부지(plot-1-2, seoul)에 건설을 시도하면 거부된다 (409)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        irisReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-1-2', regionId: 'busan' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '같은 plotId라도 regionId(지역)가 다르면 충돌이 아니다 (200)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        irisReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'nuri', address: '서울시', plotId: 'plot-1-2', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '이미 자기 건물이 있는 캐릭터가 같은 요청을 다시 보내도 자기 자신과는 충돌하지 않는다 (200, 멱등)')
+    }
+  }
+
   return t.summary()
 }
 
