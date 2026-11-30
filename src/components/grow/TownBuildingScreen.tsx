@@ -52,38 +52,49 @@ function BuildingInteriorImage({ type, alt }: { type: BuildingType; alt: string 
 // 그래픽. 지도(와이드 화면)와 걷기/입장 화면에서 공통으로 쓴다 —
 // 부지 좌표(%)에 bottom-center 기준으로 배치해 건물이 "땅 위에 선"
 // 것처럼 보이게 한다.
+// 지시서(가상 마을 건설 부지 확장): 지도 1장에 최대 50~60채가 들어가면
+// 기존 크기(sm:h-20 w-24)로는 서로 겹친다 — 간판·건물 그림을
+// 줄이고, 간판 글자는 더 짧게 잘라 보이되(onClick으로 선택하면
+// 전체 이름이 보이도록) 클릭 가능하게 한다(지시서 "건물 선택 시
+// 직장·상호·기관명 전체가 표시").
 function BuildingMarker({
   left,
   top,
   buildingType,
   buildingName,
   dimmed,
+  onSelect,
 }: {
   left: number
   top: number
   buildingType: BuildingType
   buildingName: string
   dimmed?: boolean
+  onSelect?: () => void
 }) {
+  const Tag = onSelect ? 'button' : 'div'
   return (
-    <div
+    <Tag
+      type={onSelect ? 'button' : undefined}
       data-testid="town-building-placed"
       data-plot-building-type={buildingType}
-      className={`pointer-events-none absolute flex -translate-x-1/2 -translate-y-full flex-col items-center ${dimmed ? 'opacity-80' : ''}`}
+      onClick={onSelect}
+      title={buildingName}
+      className={`absolute flex -translate-x-1/2 -translate-y-full flex-col items-center ${onSelect ? 'cursor-pointer' : 'pointer-events-none'} ${dimmed ? 'opacity-80' : ''}`}
       style={{ left: `${left}%`, top: `${top}%` }}
     >
       <div
         data-testid="town-building-placed-sign"
-        className="mb-0.5 max-w-[7rem] truncate rounded-md border border-amber-300/70 bg-amber-100/95 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900 shadow sm:text-xs"
+        className="mb-0.5 max-w-[3.5rem] truncate rounded-md border border-amber-300/70 bg-amber-100/95 px-1 py-0.5 text-[8px] font-extrabold text-amber-900 shadow sm:max-w-[4.5rem] sm:text-[10px]"
       >
         {buildingName}
       </div>
       <img
         src={BUILDING_TYPE_IMAGE[buildingType]}
         alt={`${buildingName} 건물`}
-        className="h-16 w-20 object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.45)] sm:h-20 sm:w-24"
+        className="h-7 w-9 object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.45)] sm:h-9 sm:w-11"
       />
-    </div>
+    </Tag>
   )
 }
 
@@ -118,6 +129,10 @@ export default function TownBuildingScreen({
   const [step, setStep] = useState<BuildingStep>('intro')
   const [progress, setProgress] = useState(0)
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null)
+  // 지시서(가상 마을 건설 부지 확장): 지도 위 간판 글자는 좁은
+  // 자리 때문에 줄여 보이지만(BuildingMarker), 클릭하면 이 패널에
+  // 직장·상호·기관명 전체를 보여준다.
+  const [selectedOccupiedName, setSelectedOccupiedName] = useState<string | null>(null)
   const [buildingType, setBuildingType] = useState<BuildingType | null>(null)
   const [viewedRegionId, setViewedRegionId] = useState<string>(
     initialRegionId ?? guessRegionIdFromAddress(address) ?? DEFAULT_REGION_ID,
@@ -370,6 +385,10 @@ export default function TownBuildingScreen({
                           top={plot.top}
                           buildingType={occupied.buildingType}
                           buildingName={occupied.buildingName}
+                          onSelect={() => {
+                            setSelectedPlotId(null)
+                            setSelectedOccupiedName(occupied.buildingName)
+                          }}
                         />
                       )
                     }
@@ -381,10 +400,17 @@ export default function TownBuildingScreen({
                         data-testid="town-building-plot"
                         data-plot-id={plot.id}
                         data-selected={isSelected}
-                        onClick={() => setSelectedPlotId(plot.id)}
+                        onClick={() => {
+                          setSelectedOccupiedName(null)
+                          setSelectedPlotId(plot.id)
+                        }}
                         aria-label={`빈 부지 ${plot.label}${isSelected ? ' (선택됨)' : ''}`}
-                        className={`absolute flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-4 shadow-[0_0_14px_rgba(0,0,0,0.5)] transition-transform hover:scale-110 sm:h-12 sm:w-12 ${
-                          isSelected ? 'border-yellow-300 bg-yellow-400/40' : 'border-transparent bg-transparent'
+                        // 지시서(가상 마을 건설 부지 확장): 지도 1장에 최대
+                        // 50~60개 소형 부지가 들어가면서, 기존 원 크기(h-10/
+                        // h-12)로는 바로 옆 부지와 겹친다 — 부지 간격(±3%p)에
+                        // 맞춰 더 작은 원으로 줄인다.
+                        className={`absolute flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 shadow-[0_0_10px_rgba(0,0,0,0.5)] transition-transform hover:scale-125 sm:h-5 sm:w-5 ${
+                          isSelected ? 'border-yellow-300 bg-yellow-400/40' : 'border-emerald-200/50 bg-transparent'
                         }`}
                         style={{ left: `${plot.left}%`, top: `${plot.top}%` }}
                       />
@@ -433,6 +459,11 @@ export default function TownBuildingScreen({
                 <p data-testid="town-building-selected-plot" className="pl-7 text-xs text-emerald-200/70">
                   {selectedPlot ? `선택한 부지: ${selectedPlot.label}` : '지도에서 빈 부지를 클릭하세요.'}
                 </p>
+                {selectedOccupiedName && (
+                  <p data-testid="town-building-occupied-name" className="pl-7 text-xs font-bold text-amber-200">
+                    🏢 이미 지어진 건물: {selectedOccupiedName}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">

@@ -734,9 +734,12 @@ test('a freshly created character with no building yet walks through the full 2.
   // 부지를 고르기 전에는 "건물 짓기" 버튼이 비활성화된다.
   await expect(page.getByTestId('town-building-start-button')).toBeDisabled()
 
+  // 지시서(가상 마을 건설 부지 확장): 대형 부지 5개 × 소형 부지
+  // 10개 = 50개. 기존 "부지 3"은 소형 부지로 쪼개져도 그 id·좌표를
+  // 그대로 유지하므로(하위 호환), data-plot-id로 정확히 찾는다.
   const plots = page.getByTestId('town-building-plot')
-  await expect(plots).toHaveCount(5)
-  await plots.nth(2).click()
+  await expect(plots).toHaveCount(50)
+  await page.locator('[data-testid="town-building-plot"][data-plot-id="plot-3"]').click()
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 3')
 
   // 직업(약사)에 맞춰 "약국" 유형이 기본 선택되어 있다 — 직업 자동
@@ -869,19 +872,24 @@ test('changing the viewed region shows that region\'s own map/plots and records 
   await page.getByTestId('town-building-pick-location-button').click()
 
   await expect(page.getByTestId('town-building-region-button')).toContainText('서울특별시')
+  // 지시서(가상 마을 건설 부지 확장): 대형 부지 5개 → 소형 50개.
+  // 소형 부지의 flat 배열 순서는 대형 부지 순서를 그대로 유지하고,
+  // 각 그룹의 첫 번째 소형 부지(sub-index 0)가 원래 대형 부지와
+  // 정확히 같은 id("plot-1")를 쓰므로 .first()는 여전히 "부지 1"이다.
   const plots = page.getByTestId('town-building-plot')
-  await expect(plots).toHaveCount(5)
+  await expect(plots).toHaveCount(50)
   // 서울에서 부지 1을 먼저 선택해 둔다.
   await plots.first().click()
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 1')
 
   // 지역을 부산으로 바꾸면 부산 지도의 부지가 보이고(부산 고화질
-  // 지도 실측 결과 빈 부지 6곳), 서울에서 골랐던 선택은 풀린다.
+  // 지도 실측 결과 빈 부지 6곳 × 소형 10개 = 60개), 서울에서 골랐던
+  // 선택은 풀린다.
   await page.getByTestId('town-building-region-button').click()
   await page.getByTestId('town-building-region-option-busan').click()
   await expect(page.getByTestId('town-building-region-button')).toContainText('부산광역시')
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('지도에서 빈 부지를 클릭하세요.')
-  await expect(plots).toHaveCount(6)
+  await expect(plots).toHaveCount(60)
 
   await plots.first().click()
   await expect(page.getByTestId('town-building-type-pharmacy')).toHaveAttribute('class', /border-yellow-300/)
@@ -969,7 +977,7 @@ test('picking a different plot and building type (학교) sends that exact combi
   await page.getByTestId('opening-profile-start-button').click()
   await page.getByTestId('town-building-pick-location-button').click()
 
-  await page.getByTestId('town-building-plot').nth(4).click()
+  await page.locator('[data-testid="town-building-plot"][data-plot-id="plot-5"]').click()
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 5')
 
   await page.getByTestId('town-building-type-school').click()
@@ -1184,6 +1192,17 @@ test('a plot another character already built on shows the real building (not an 
   // 실제 건물 그래픽+간판이 보인다.
   await expect(page.getByTestId('town-building-placed')).toBeVisible()
   await expect(page.getByTestId('town-building-placed-sign')).toContainText('강남약국')
-  // 클릭 가능한 빈 부지는 나머지 4개뿐이다(부지 3 제외).
-  await expect(page.getByTestId('town-building-plot')).toHaveCount(4)
+  // 지시서(가상 마을 건설 부지 확장): "부지 3"은 소형 부지로 쪼개진
+  // 대형 부지 중 하나의 sub-index 0일 뿐이라, 점유되는 건 그 소형
+  // 부지 하나(id="plot-3")뿐이다 — 같은 그룹의 나머지 9개(plot-3-2..
+  // plot-3-10)는 여전히 빈 부지로 선택할 수 있다. 전체 50개 중 1개만
+  // 점유되므로 클릭 가능한 빈 부지는 49개다.
+  await expect(page.getByTestId('town-building-plot')).toHaveCount(49)
+  await expect(page.locator('[data-testid="town-building-plot"][data-plot-id="plot-3"]')).toHaveCount(0)
+
+  // 전체 이름이 간판에서 잘리는 경우에도(긴 이름), 건물을 클릭하면
+  // 패널에 전체 이름이 그대로 보인다(지시서 "건물 선택 시 직장·상호·
+  // 기관명 전체가 표시").
+  await page.getByTestId('town-building-placed').click()
+  await expect(page.getByTestId('town-building-occupied-name')).toContainText('강남약국')
 })

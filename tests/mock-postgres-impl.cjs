@@ -479,6 +479,18 @@ function sql(strings, ...values) {
     })
   }
 
+  // --- api/character.ts: handleCompleteBuilding's same-user sibling-plot
+  // conflict check (지시서 가상 마을 건설 부지 확장) — binds
+  // [userId, characterId, plotId, regionId]. Checked before any other
+  // 'FROM characters' matcher since this one is also a plain SELECT. ---
+  if (has(text, 'SELECT id FROM characters', 'id != ', 'building_plot_id =')) {
+    const [userId, characterId, plotId, regionId] = values
+    const conflict = state.characters.find(
+      (c) => c.user_id === userId && c.id !== characterId && c.building_plot_id === plotId && c.building_region_id === regionId,
+    )
+    return Promise.resolve({ rows: conflict ? [{ id: conflict.id }] : [] })
+  }
+
   // --- api/character.ts: handleCompleteBuilding — checked before the
   // generic 'UPDATE characters' profession matcher below, since both start
   // with "UPDATE characters" but this one's SET clause is "SET address =
