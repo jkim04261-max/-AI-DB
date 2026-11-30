@@ -15,7 +15,8 @@ import {
 import { fullBodyPortraitSrc } from '../../data/characterFullBody'
 import { walkingPortraitSrc } from '../../data/characterWalking'
 import { useImageFallback } from '../../hooks/useImageFallback'
-import { buildingInteriorFor } from '../../data/buildingInteriors'
+import { sceneForCharacterBackground } from '../../data/buildingInteriors'
+import type { SceneTheme } from '../../data/growthScenes'
 import { DEFAULT_REGION_ID, TOWN_REGIONS, guessRegionIdFromAddress, townRegionById } from '../../data/townRegions'
 
 const COMPANION_LABEL: Record<CompanionType, string> = { nuri: '누리', duri: '두리' }
@@ -26,15 +27,26 @@ type BuildingStep = 'intro' | 'wizard' | 'building' | 'walking' | 'entering'
 // 건물 유형별 내부 이미지(PC/모바일 두 해상도) — 건물 입장
 // 직전(entering 단계)에만 마운트되므로, 선택된 유형 1장만 실제로
 // 네트워크에서 받아온다(지시서 "9장을 한꺼번에 로딩하지 마세요").
-function BuildingInteriorImage({ type, alt }: { type: BuildingType; alt: string }) {
-  const { pc, mobile } = buildingInteriorFor(type)
+//
+// 지시서(PR #161 긴급 보완): "건설 완료 화면"도 AI 키우기 메인
+// 화면(GrowPage)과 똑같은 sceneForCharacterBackground()로 내부 배경을
+// 고른다 — 전엔 이 화면만 buildingType 그대로(buildingInteriorFor)를
+// 써서, buildingType이 'other'인 직업(예: 복지공무원)은 직업군 분류를
+// 거치지 않고 집 모양 other-interior가 그대로 나왔다. 사용자가 뚜렷한
+// 유형(상가·회사 등)을 직접 골랐다면 sceneForCharacterBackground가
+// 그 유형을 그대로 존중하므로 동작은 바뀌지 않는다.
+function BuildingInteriorImage({ scene, buildingType, alt }: { scene: SceneTheme; buildingType: BuildingType; alt: string }) {
   return (
     <img
       data-testid="town-building-interior-image"
-      data-building-type={type}
-      src={pc}
-      srcSet={`${mobile} 768w, ${pc} 1280w`}
-      sizes="(max-width: 640px) 100vw, 1400px"
+      // data-building-type은 사용자가 고른 건물 유형 그대로(e2e가 이
+      // 속성으로 "약국을 지었으면 약국 내부가 뜬다"를 검증) — 실제로
+      // 쓰인 배경 이미지(scene)와는 분리한다. buildingType이 'other'일
+      // 때 scene이 직업군별 이미지를 쓰더라도 이 값은 그대로 'other'다.
+      data-building-type={buildingType}
+      src={scene.backgroundImageSrc}
+      srcSet={scene.backgroundImageSrcSet}
+      sizes={scene.backgroundImageSizes}
       loading="lazy"
       alt={alt}
       className="absolute inset-0 h-full w-full object-cover"
@@ -95,6 +107,7 @@ export default function TownBuildingScreen({
   error,
   profession,
   customProfessionLabel,
+  workplaceLabel,
   ageTier,
   occupiedPlots = [],
   initialRegionId = null,
@@ -106,6 +119,10 @@ export default function TownBuildingScreen({
   error: string | null
   profession: ProfessionId | null
   customProfessionLabel: string | null
+  // 지시서(프로필 직장·상호·기관명 추가): 등록돼 있으면 건물 이름
+  // 초안에서 직업명보다 우선한다 — "삼성동 주민센터"처럼 실제
+  // 일터 이름이 있는데 직업명("복지공무원")을 간판에 쓰면 안 된다.
+  workplaceLabel: string | null
   ageTier: AgeTier
   occupiedPlots?: { regionId: string | null; plotId: string; buildingType: BuildingType; buildingName: string }[]
   // 이 캐릭터가 이미 건물을 지었다면 그 지역(building_region_id)을,
@@ -147,6 +164,10 @@ export default function TownBuildingScreen({
   const displayAddress = address.trim().length > 0 ? address.trim() : DEFAULT_ADDRESS
   const label = COMPANION_LABEL[companionType]
   const professionLabel = profession === 'custom' ? (customProfessionLabel ?? '') : profession ? PROFESSION_LABEL[profession] : ''
+  // 지시서(PR #161 긴급 보완): 직장·상호·기관명이 등록돼 있으면 건물
+  // 이름 초안에서 직업명보다 우선한다 — "삼성동 주민센터 복지공무원"
+  // 처럼 직업명까지 붙여 보여주던 오류를 고친다("삼성동 주민센터"만).
+  const nameDraftSource = workplaceLabel || professionLabel
   const nameFieldLabel = buildingType ? buildingNameFieldLabel(buildingType) : '건물 이름'
 
   // 유형을 아직 고르지 않았으면 직업 기준 추천 유형을 1회 기본 선택.
@@ -159,12 +180,13 @@ export default function TownBuildingScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profession])
 
-  // professionLabel이 뒤늦게 로드되거나 buildingType이 바뀌면, 사용자가
-  // 아직 직접 고치지 않은 한(nameTouched) 계속 최신 초안으로 다시 채운다.
+  // nameDraftSource(직장명 우선, 없으면 직업명)가 뒤늦게 로드되거나
+  // buildingType이 바뀌면, 사용자가 아직 직접 고치지 않은 한(nameTouched)
+  // 계속 최신 초안으로 다시 채운다.
   useEffect(() => {
     if (nameTouched) return
-    if (professionLabel) setBuildingName(professionLabel.replace(/\(.*\)$/, '').trim())
-  }, [professionLabel, nameTouched])
+    if (nameDraftSource) setBuildingName(nameDraftSource.replace(/\(.*\)$/, '').trim())
+  }, [nameDraftSource, nameTouched])
 
   const { src: walkingSrc, onError: handleWalkingError } = useImageFallback(
     walkingPortraitSrc(companionType, ageTier),
@@ -173,6 +195,17 @@ export default function TownBuildingScreen({
 
   const selectedPlot = useMemo(() => viewedRegion.plots.find((p) => p.id === selectedPlotId) ?? null, [viewedRegion, selectedPlotId])
   const canBuild = selectedPlot !== null && buildingType !== null && buildingName.trim().length > 0
+
+  // 지시서(PR #161 긴급 보완): "건설 완료 화면"도 AI 키우기 메인 화면과
+  // 동일한 sceneForCharacterBackground() 결과를 쓴다(통일) — buildingName은
+  // 아직 사용자가 쓰고 있는 입력값(건물명도 키워드 단서로 쓰이므로)을 반영.
+  const enteringScene = useMemo(
+    () =>
+      buildingType
+        ? sceneForCharacterBackground({ buildingType, profession, customProfessionLabel, buildingName, workplaceLabel })
+        : null,
+    [buildingType, profession, customProfessionLabel, buildingName, workplaceLabel],
+  )
 
   // 'building' 단계에 들어서면 0→100%까지 자동으로 차오른다 — 약
   // 2.5초(150ms * 약 17회) 동안 건물이 완성되는 연출(지시서 2번).
@@ -619,11 +652,11 @@ export default function TownBuildingScreen({
                 없으므로 외부 화면만 보고 바로 나가는 경우 내부 이미지를
                 받아오지 않는다(지시서 "건물 입장 직전에 1장만 미리
                 로딩"). */}
-            {enteringPhase !== 'exterior' && (
+            {enteringPhase !== 'exterior' && enteringScene && (
               <div
                 className={`absolute inset-0 transition-opacity duration-500 ${enteringPhase === 'interior' ? 'opacity-100' : 'opacity-0'}`}
               >
-                <BuildingInteriorImage type={buildingType} alt={`${buildingName || nameFieldLabel} 내부`} />
+                <BuildingInteriorImage scene={enteringScene} buildingType={buildingType} alt={`${buildingName || nameFieldLabel} 내부`} />
               </div>
             )}
             {/* 문 앞까지 걸어온 캐릭터가 축소·페이드되며 안으로

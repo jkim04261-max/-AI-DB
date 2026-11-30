@@ -365,6 +365,16 @@ export function ensureCharacterTables() {
       await sql`
         ALTER TABLE characters ADD COLUMN IF NOT EXISTS building_region_id TEXT
       `
+      // 지시서(프로필 직장·상호·기관명 추가): 기존엔 "직업" 자유 입력
+      // 한 칸에 "삼성동 주민센터 복지공무원"처럼 직장명까지 같이
+      // 적을 수밖에 없어서, 건물 이름·배경 분류가 전부 그 뒤섞인
+      // 문자열을 썼다(예: 건물 이름에 직업명까지 그대로 붙어 나옴).
+      // workplace_label을 profession/custom_profession_label과 별도
+      // 컬럼으로 둬서 "직장·상호·기관명"만 따로 저장·관리한다 —
+      // nullable이라 기존 캐릭터 행에는 영향이 없다.
+      await sql`
+        ALTER TABLE characters ADD COLUMN IF NOT EXISTS workplace_label TEXT
+      `
       await sql`ALTER TABLE characters DROP CONSTRAINT IF EXISTS characters_building_type_check`
       await sql`
         ALTER TABLE characters ADD CONSTRAINT characters_building_type_check
@@ -746,6 +756,7 @@ export interface CharacterRow {
   building_name: string | null
   building_plot_id: string | null
   building_region_id: string | null
+  workplace_label: string | null
   created_at: string
 }
 

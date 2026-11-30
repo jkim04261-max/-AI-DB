@@ -108,6 +108,11 @@ export interface Character {
   // 함께 봐야 실제 건물 위치가 정해진다. 지역 개념이 없던 기존
   // 캐릭터는 null일 수 있다.
   buildingRegionId: string | null
+  // 지시서(프로필 직장·상호·기관명 추가): 직업(profession/
+  // customProfessionLabel)과는 별도로 관리하는 선택 입력 — "삼성동
+  // 주민센터"처럼 실제 일하는 곳의 이름. 건물 이름 초안과 배경 카테고리
+  // 추정에 직업명보다 우선해서 쓰인다(buildingInteriors.ts 참고).
+  workplaceLabel: string | null
   createdAt: string
 }
 
@@ -217,7 +222,7 @@ interface GrowthContextValue {
   purchaseAiRecommendTicket: () => Promise<TicketBalances>
   purchaseKnowledgeValidationTicket: () => Promise<TicketBalances>
   createCharacter: (companionType: CompanionType) => Promise<Character>
-  setProfession: (companionType: CompanionType, profession: ProfessionId, customProfessionLabel?: string) => Promise<Character>
+  setProfession: (companionType: CompanionType, profession: ProfessionId, customProfessionLabel?: string, workplaceLabel?: string) => Promise<Character>
   completeBuilding: (
     companionType: CompanionType,
     address?: string,
@@ -387,6 +392,7 @@ interface CharacterApiRow {
   building_name?: string | null
   building_plot_id?: string | null
   building_region_id?: string | null
+  workplace_label?: string | null
   created_at: string
 }
 
@@ -411,6 +417,7 @@ function fromApiRow(row: CharacterApiRow): Character {
     buildingName: row.building_name ?? null,
     buildingPlotId: row.building_plot_id ?? null,
     buildingRegionId: row.building_region_id ?? null,
+    workplaceLabel: row.workplace_label ?? null,
     createdAt: row.created_at,
   }
 }
@@ -544,11 +551,11 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
   // PR #65: profession==='custom'일 때만 customProfessionLabel을 함께
   // 보낸다 — 기존 50개 직업 선택 흐름은 호출부가 세 번째 인자를 안 넘기면
   // 그대로 동작한다(회귀 없음).
-  const setProfession = useCallback(async (companionType: CompanionType, profession: ProfessionId, customProfessionLabel?: string) => {
+  const setProfession = useCallback(async (companionType: CompanionType, profession: ProfessionId, customProfessionLabel?: string, workplaceLabel?: string) => {
     const res = await fetch('/api/character', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ companionType, profession, customProfessionLabel }),
+      body: JSON.stringify({ companionType, profession, customProfessionLabel, workplaceLabel }),
     })
     const data = (await res.json().catch(() => ({}))) as { character?: CharacterApiRow; error?: string }
     if (!res.ok || !data.character) {
