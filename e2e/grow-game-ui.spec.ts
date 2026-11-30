@@ -1002,6 +1002,38 @@ test('a profession that maps to an existing category (office) built in an "other
   await expect(bg).toHaveAttribute('srcset', /office-interior/)
 })
 
+// 지시서(PR #161 긴급 보완): 삼성동 주민센터+복지공무원 — 직장·상호·
+// 기관명이 "주민센터"처럼 행정·공공기관 키워드와 맞아떨어지면, 직업명
+// (자유 입력)이 매칭되지 않더라도 사무실(office) 카테고리로 분류되어
+// 기존 회사·사무실 내부 이미지를 보여준다(집 모양 배경이 뜨면 안 됨).
+test('a custom profession ("복지공무원") whose workplace label ("삼성동 주민센터") matches a public-administration keyword shows the office interior, not the house-shaped default', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, {
+    characters: [
+      {
+        ...NURI_SINGER,
+        profession: 'custom',
+        custom_profession_label: '복지공무원',
+        workplace_label: '삼성동 주민센터',
+        building_built_at: '2026-11-24T00:00:00.000Z',
+        building_type: 'other',
+        building_name: '삼성동 주민센터',
+        building_plot_id: 'plot-1',
+      },
+    ],
+  })
+
+  await page.goto('/grow')
+
+  const bg = page.getByTestId('illustrated-scene-background')
+  await expect(bg).toBeVisible()
+  await expect(bg).toHaveAttribute('srcset', /office-interior/)
+})
+
 // PR #50 긴급 재작업: 기본(로비) 배경은 이제 제공받은 실제 일러스트라
 // 소품 자체가 없다(그림 안에 이미 다 그려져 있음) — 소품 클릭 인터랙션은
 // 전용 아트가 없는 마켓 구매 배경(사무실 등 CSS 기반 8곳)에서만

@@ -215,6 +215,54 @@ async function run() {
     }
   }
 
+  // --- 지시서(PR #161 긴급 보완: 프로필 직장·상호·기관명 추가) ---
+  {
+    mock.seedUser(11, { email: 'helen@test.com' })
+    const helenCookie = cookieHeaderFor(auth, 11, 0, 'helen@test.com')
+    const helenReq = (overrides = {}) => ({ headers: { cookie: helenCookie }, ...overrides })
+    await characterHandler(helenReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        helenReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'custom', customProfessionLabel: '복지공무원', workplaceLabel: '삼성동 주민센터' } }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '직장·상호·기관명과 함께 직업을 저장하면 성공한다 (200)')
+      t.assert(res.body.character?.workplace_label === '삼성동 주민센터', '응답에 저장된 직장명이 그대로 담긴다')
+      t.assert(res.body.character?.custom_profession_label === '복지공무원', '직업명은 직장명과 별도로 저장된다')
+    }
+
+    // "처음 쓴 값 유지": workplaceLabel 없이 다시 직업만 바꿔도 기존
+    // 직장명을 지우지 않는다(building_name/address와 같은 COALESCE 원칙).
+    {
+      const res = mockRes()
+      await characterHandler(helenReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'custom', customProfessionLabel: '주무관' } }), res)
+      t.assert(res.statusCode === 200, 'workplaceLabel을 보내지 않아도 직업 변경은 성공한다 (200)')
+      t.assert(res.body.character?.workplace_label === '삼성동 주민센터', 'workplaceLabel을 다시 보내지 않으면 기존 직장명이 유지된다')
+      t.assert(res.body.character?.custom_profession_label === '주무관', '직업명만 새 값으로 바뀐다')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(helenReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'custom', customProfessionLabel: '주무관', workplaceLabel: 'x'.repeat(41) } }), res)
+      t.assert(res.statusCode === 400, '직장·상호·기관명이 40자를 넘으면 거부된다 (400)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(helenReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'custom', customProfessionLabel: '주무관', workplaceLabel: 123 } }), res)
+      t.assert(res.statusCode === 400, '문자열이 아닌 workplaceLabel은 거부된다 (400)')
+    }
+
+    {
+      const getRes = mockRes()
+      await characterHandler(helenReq({ method: 'GET', query: {} }), getRes)
+      const nuri = getRes.body.characters.find((c) => c.companion_type === 'nuri')
+      t.assert(nuri.workplace_label === '삼성동 주민센터', '새로고침(재조회) 후에도 직장명이 유지된다')
+    }
+  }
+
   // --- 지시서(프로필 주소 기반 2.5D 동네 건물 짓기 시스템 구현, 1단계):
   // 'complete-building' 액션 — 위치 선정→건설 애니메이션을 끝낸 뒤 한 번
   // 호출된다. ---

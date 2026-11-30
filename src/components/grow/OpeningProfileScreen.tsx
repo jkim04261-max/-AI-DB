@@ -11,6 +11,10 @@ export interface OpeningProfile {
   birthday: string
   region: string
   profession: string
+  // 지시서(프로필 직장·상호·기관명 추가): "복지공무원"처럼 직업만으론
+  // 알 수 없는 실제 일터 이름 — 직업과 별도로 저장해서, 건물 이름
+  // 초안과 배경 분류에 직업명보다 우선해서 쓰인다.
+  workplace: string
 }
 
 // Stage 1(오프닝 프로필): 신규 캐릭터를 처음 만들 때 보여주는 몰입형
@@ -45,6 +49,7 @@ export default function OpeningProfileScreen({
   const [birthday, setBirthday] = useState('')
   const [region, setRegion] = useState('')
   const [profession, setProfession] = useState('')
+  const [workplace, setWorkplace] = useState('')
 
   const canStart = name.trim().length > 0 && !submitting
 
@@ -66,7 +71,7 @@ export default function OpeningProfileScreen({
           <p className="text-2xl">✨</p>
           <h1 className="text-lg font-bold text-cyan-100">{COMPANION_LABEL[companionType]}와 함께하는 첫걸음</h1>
           <p className="text-xs text-cyan-200/70">
-            {COMPANION_LABEL[companionType]}에게 이름과 간단한 프로필을 알려주세요. 생일·거주지역·직업은 비워두고 나중에 채워도 괜찮아요.
+            {COMPANION_LABEL[companionType]}에게 이름과 간단한 프로필을 알려주세요. 생일·거주지역·직업·직장명은 비워두고 나중에 채워도 괜찮아요.
           </p>
         </div>
 
@@ -121,6 +126,18 @@ export default function OpeningProfileScreen({
           />
         </label>
 
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-semibold text-cyan-200/80">직장·상호·기관명 (선택, 자유 입력)</span>
+          <input
+            data-testid="opening-profile-workplace-input"
+            value={workplace}
+            onChange={(e) => setWorkplace(e.target.value)}
+            maxLength={40}
+            placeholder="예: 삼성동 주민센터, MBC 방송국, 삼성전자"
+            className="rounded-xl border border-cyan-400/25 bg-slate-800/70 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none"
+          />
+        </label>
+
         <div className="rounded-2xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-center text-xs text-amber-200">
           🎁 시작하면 가상 용돈 <span className="font-bold">{GROW_INITIAL_ALLOWANCE_WON.toLocaleString('ko-KR')}원</span>을 받아요 (체험판 — 새로고침하면 초기화돼요)
         </div>
@@ -129,7 +146,7 @@ export default function OpeningProfileScreen({
           <button
             type="button"
             data-testid="opening-profile-start-button"
-            onClick={() => onComplete({ name: name.trim(), birthday, region, profession: profession.trim() })}
+            onClick={() => onComplete({ name: name.trim(), birthday, region, profession: profession.trim(), workplace: workplace.trim() })}
             disabled={!canStart}
             className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-[0_0_12px_rgba(56,189,248,0.4)] hover:from-cyan-400 hover:to-blue-500 disabled:opacity-50"
           >
