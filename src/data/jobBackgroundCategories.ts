@@ -2,16 +2,24 @@ import type { ProfessionId } from './characterProfessions'
 import { BUILDING_TYPE_LABEL, type BuildingType } from './buildingTypes'
 import { buildingInteriorFor } from './buildingInteriors'
 import { DEFAULT_SCENE, type SceneTheme } from './growthScenes'
+import broadcastStudioPc from '../assets/grow/town/job-backgrounds/broadcast-studio.webp'
+import broadcastStudioMobile from '../assets/grow/town/job-backgrounds/broadcast-studio-mobile.webp'
+import beautySalonPc from '../assets/grow/town/job-backgrounds/beauty-salon.webp'
+import beautySalonMobile from '../assets/grow/town/job-backgrounds/beauty-salon-mobile.webp'
+import farmWorkplacePc from '../assets/grow/town/job-backgrounds/farm-workplace.webp'
+import farmWorkplaceMobile from '../assets/grow/town/job-backgrounds/farm-workplace-mobile.webp'
 
-// 지시서(누리AI 키우기 직업군별 배경 자동 적용 개선): 수백 개의 개별
-// 직업·근무지마다 전용 배경을 만드는 대신, "직업군 배경 12종"이라는
-// 공통 카테고리로 묶어 적용한다. 카테고리 중 실제 이미지 자산이 있는
-// 것은 이미 만들어 둔 건물 내부 이미지 9종(src/data/buildingInteriors.ts)
-// 뿐이다 — 새 이미지를 만들지 않고 그 자산을 재사용한다. 방송국·
-// 뷰티샵·농장은 아직 실제 이미지 파일이 없으므로(지시서 6번: "실제
-// 존재하는 이미지 파일만 연결하고 누락된 경로를 임의로 생성하지
-// 마세요"), 이 세 카테고리는 자산이 생기기 전까지 기본값인 마법진
-// 도서관(DEFAULT_SCENE)으로 대체된다(지시서 5번).
+// 지시서(누리AI 키우기 직업군별 배경 자동 적용 개선 + 최종 완성):
+// 수백 개의 개별 직업·근무지마다 전용 배경을 만드는 대신, "직업군
+// 배경 12종"이라는 공통 카테고리로 묶어 적용한다. 처음엔 이미
+// 만들어 둔 건물 내부 이미지 9종(src/data/buildingInteriors.ts)만
+// 재사용했고, 방송국·뷰티샵·농장 3종은 실제 이미지가 없어 기본값인
+// 마법진 도서관으로 대체했다(지시서 6번: "실제 존재하는 이미지
+// 파일만 연결"). 이후 지시서로 이 3종의 실제 고화질 배경을 받아
+// job-backgrounds/ 아래 추가했으므로, 이제 12종 전부 실제 이미지
+// 자산을 쓴다 — JOB_BACKGROUND_CATEGORY_IMAGE에 없는 카테고리가
+// 생기면(향후 분류만 늘고 이미지가 아직 없을 때) 그때만 기본값으로
+// 대체된다.
 export type JobBackgroundCategory =
   | 'library'
   | 'broadcast'
@@ -57,9 +65,8 @@ export const JOB_BACKGROUND_CATEGORY_LABEL: Record<JobBackgroundCategory, string
 }
 
 // 카테고리 → 실제 건물 내부 이미지(BuildingType)로 재사용. 이 표에
-// 없는 카테고리(broadcast/beauty/farm)는 아직 대응하는 실제 이미지
-// 파일이 없다는 뜻이다 — resolveJobBackgroundScene이 자동으로
-// DEFAULT_SCENE으로 대체한다.
+// 없는 카테고리는 CATEGORY_IMAGE에서 전용 이미지를 찾고, 거기도 없으면
+// resolveJobBackgroundScene이 자동으로 DEFAULT_SCENE으로 대체한다.
 const CATEGORY_BUILDING_TYPE: Partial<Record<JobBackgroundCategory, BuildingType>> = {
   office: 'office',
   hospital: 'hospital',
@@ -69,6 +76,16 @@ const CATEGORY_BUILDING_TYPE: Partial<Record<JobBackgroundCategory, BuildingType
   school: 'school',
   workshop: 'factory',
   religious: 'religious',
+}
+
+// 건물 유형 9종에 없는 카테고리 전용 이미지(방송국·뷰티샵·농장) —
+// PC/모바일 두 해상도로 미리 최적화해 둔 WebP 자산을 srcset으로
+// 제공해, 건물 내부 이미지와 똑같은 방식으로 화면 크기에 맞는 파일만
+// 받는다.
+const CATEGORY_IMAGE: Partial<Record<JobBackgroundCategory, { pc: string; mobile: string }>> = {
+  broadcast: { pc: broadcastStudioPc, mobile: broadcastStudioMobile },
+  beauty: { pc: beautySalonPc, mobile: beautySalonMobile },
+  farm: { pc: farmWorkplacePc, mobile: farmWorkplaceMobile },
 }
 
 // 직업(ProfessionId) → 배경 카테고리. 50개 등록 직업 전부를 다룬다 —
@@ -141,7 +158,7 @@ const PROFESSION_BACKGROUND_CATEGORY: Record<Exclude<ProfessionId, 'custom'>, Jo
 const KEYWORD_CATEGORY_RULES: { keywords: string[]; category: JobBackgroundCategory }[] = [
   { keywords: ['방송', '아나운서', '개그맨', '코미디언', 'MC', 'PD', '기자', '리포터', '유튜버', '크리에이터'], category: 'broadcast' },
   { keywords: ['미용', '헤어', '네일', '메이크업', '뷰티', '피부'], category: 'beauty' },
-  { keywords: ['농장', '농업', '축산', '원예', '과수', '농부'], category: 'farm' },
+  { keywords: ['농장', '농업', '축산', '원예', '과수', '농부', '조경'], category: 'farm' },
   { keywords: ['약국', '약사'], category: 'pharmacy' },
   { keywords: ['병원', '의료', '수의', '클리닉'], category: 'hospital' },
   { keywords: ['식당', '음식점', '요리', '주방'], category: 'restaurant' },
@@ -186,6 +203,20 @@ export function resolveJobBackgroundCategory(
 // 만들지 않는다(지시서 6번).
 export function sceneForJobBackgroundCategory(category: JobBackgroundCategory): SceneTheme {
   if (category === 'library') return DEFAULT_SCENE
+
+  const categoryImage = CATEGORY_IMAGE[category]
+  if (categoryImage) {
+    return {
+      label: `${JOB_BACKGROUND_CATEGORY_LABEL[category]} 배경`,
+      layers: [],
+      props: [],
+      floorClassName: '',
+      backgroundImageSrc: categoryImage.pc,
+      backgroundImageSrcSet: `${categoryImage.mobile} 960w, ${categoryImage.pc} 1600w`,
+      backgroundImageSizes: '100vw',
+    }
+  }
+
   const buildingType = CATEGORY_BUILDING_TYPE[category]
   if (!buildingType) return DEFAULT_SCENE
   const { pc, mobile } = buildingInteriorFor(buildingType)

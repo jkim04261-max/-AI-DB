@@ -885,11 +885,12 @@ test('a character who has built a pharmacy sees the pharmacy interior as the def
   await expect(bg).toHaveAttribute('srcset', /pharmacy-interior/)
 })
 
-// 지시서(누리AI 키우기 직업군별 배경 자동 적용 개선): 등록 목록에 없는
-// 자유 입력 직업(개그맨)이 "기타 건물"로 MBC 방송국을 지은 경우 —
-// 아직 방송국 전용 이미지가 없으므로, 그 "기타 건물" 자리에 쓰이던
-// 집 모양 이미지(other-interior) 대신 중립적인 마법진 도서관이 뜬다.
-test('a custom profession built in an "other" building with no matching asset (comedian at a broadcast station) falls back to the fantasy library, not the generic house image', async ({
+// 지시서(누리AI 키우기 직업군별 배경 자동 적용 개선 + 최종 완성):
+// 등록 목록에 없는 자유 입력 직업(개그맨)이 "기타 건물"로 MBC
+// 방송국을 지은 경우 — 집 모양 이미지(other-interior) 대신 방송국
+// 전용 배경(broadcast-studio)이 뜬다(1차 개선 때는 전용 이미지가
+// 없어 도서관으로 대체했으나, 이후 실제 이미지를 받아 교체했다).
+test('a custom profession built in an "other" building (comedian at a broadcast station) shows the real broadcast studio background, not the generic house image', async ({
   page,
 }) => {
   await failUnmockedApiCalls(page)
@@ -913,8 +914,62 @@ test('a custom profession built in an "other" building with no matching asset (c
 
   const bg = page.getByTestId('illustrated-scene-background')
   await expect(bg).toBeVisible()
-  await expect(bg).toHaveAttribute('src', /fantasy-library/)
+  await expect(bg).toHaveAttribute('srcset', /broadcast-studio/)
   await expect(bg).not.toHaveAttribute('srcset', /other-interior/)
+})
+
+// 뷰티샵·농장도 마찬가지로 전용 배경이 실제로 연결됐는지 확인한다.
+test('a beauty-industry profession (massage therapist) in an "other" building shows the beauty salon background', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, {
+    characters: [
+      {
+        ...NURI_SINGER,
+        profession: 'massage-therapist',
+        building_built_at: '2026-11-24T00:00:00.000Z',
+        building_type: 'other',
+        building_name: '힐링스파',
+        building_plot_id: 'plot-1',
+      },
+    ],
+  })
+
+  await page.goto('/grow')
+
+  const bg = page.getByTestId('illustrated-scene-background')
+  await expect(bg).toBeVisible()
+  await expect(bg).toHaveAttribute('srcset', /beauty-salon/)
+})
+
+test('a custom profession identified by workplace keyword (조경사, landscaper) in an "other" building shows the farm/workplace background', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, {
+    characters: [
+      {
+        ...NURI_SINGER,
+        profession: 'custom',
+        custom_profession_label: '조경사',
+        building_built_at: '2026-11-24T00:00:00.000Z',
+        building_type: 'other',
+        building_name: '우리농원',
+        building_plot_id: 'plot-1',
+      },
+    ],
+  })
+
+  await page.goto('/grow')
+
+  const bg = page.getByTestId('illustrated-scene-background')
+  await expect(bg).toBeVisible()
+  await expect(bg).toHaveAttribute('srcset', /farm-workplace/)
 })
 
 // 같은 "기타 건물"이라도 직업이 이미 실제 이미지가 있는 카테고리(예:
