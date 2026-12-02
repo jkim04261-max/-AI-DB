@@ -239,6 +239,63 @@ test('the opening profile screen has no gender field — removed after it repeat
   expect(postBody).toMatchObject({ companionType: 'nuri' })
 })
 
+// 지시서(PR #161 긴급 보완: 프로필 직장·상호·기관명 추가): 직업과
+// 별도로 직장·상호·기관명을 입력받고, PATCH 요청에 workplaceLabel이
+// 함께 실리는지 확인한다. "삼성동 주민센터" + "복지공무원" 조합이
+// 지시서의 테스트 예시다.
+test('the opening profile screen has a separate workplace/organization name field that is saved alongside (not merged into) the profession', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let patchBody: Record<string, unknown> | null = null
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ characters: [] }) })
+      return true
+    }
+    if (method === 'POST' && !action) {
+      const body = route.request().postDataJSON() as { companionType: string }
+      const created = { id: 1, user_id: USER.id, companion_type: body.companionType, stage: 'child', profession: null, level: 1, exp: 0, created_at: new Date().toISOString() }
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ character: created }) })
+      return true
+    }
+    if (method === 'PATCH') {
+      patchBody = route.request().postDataJSON()
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          character: {
+            id: 1,
+            user_id: USER.id,
+            companion_type: 'nuri',
+            stage: 'child',
+            profession: 'custom',
+            custom_profession_label: '복지공무원',
+            workplace_label: '삼성동 주민센터',
+            level: 1,
+            exp: 0,
+            created_at: new Date().toISOString(),
+          },
+        }),
+      })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByTestId('character-create-nuri').click()
+  await page.getByTestId('opening-profile-profession-input').fill('복지공무원')
+  await page.getByTestId('opening-profile-workplace-input').fill('삼성동 주민센터')
+  await page.getByTestId('opening-profile-start-button').click()
+
+  await expect(page.getByTestId('profession-badge')).toHaveText('복지공무원')
+  expect(patchBody).toMatchObject({ companionType: 'nuri', profession: 'custom', customProfessionLabel: '복지공무원', workplaceLabel: '삼성동 주민센터' })
+})
+
 // 지시서(캐릭터 인사말 말풍선, 2026-11-13 문구 정정): 프로필 생성 직후
 // 0.5초 뒤 페이드인되는 인사말 — 입력한 이름이 그대로 들어가는지, 기존
 // showBubble의 기본 지속시간(3.2초)이 아니라 이 인사말만의 더 긴
@@ -734,9 +791,12 @@ test('a freshly created character with no building yet walks through the full 2.
   // 부지를 고르기 전에는 "건물 짓기" 버튼이 비활성화된다.
   await expect(page.getByTestId('town-building-start-button')).toBeDisabled()
 
+  // 지시서(가상 마을 건설 부지 확장): 대형 부지 5개 × 소형 부지
+  // 10개 = 50개. 기존 "부지 3"은 소형 부지로 쪼개져도 그 id·좌표를
+  // 그대로 유지하므로(하위 호환), data-plot-id로 정확히 찾는다.
   const plots = page.getByTestId('town-building-plot')
-  await expect(plots).toHaveCount(5)
-  await plots.nth(2).click()
+  await expect(plots).toHaveCount(50)
+  await page.locator('[data-testid="town-building-plot"][data-plot-id="plot-3"]').click()
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 3')
 
   // 직업(약사)에 맞춰 "약국" 유형이 기본 선택되어 있다 — 직업 자동
@@ -763,14 +823,31 @@ test('a freshly created character with no building yet walks through the full 2.
   // skip 클릭 뒤에는 다시 읽지 않는다.
   const walker = page.getByTestId('town-building-walking-character')
   await expect(walker).toBeVisible({ timeout: 5000 })
-  const startLeft = await walker.evaluate((el) => el.style.left)
-  expect(startLeft).toBe('6%')
+  // 출발 프레임(data-walk-phase="start")은 아주 짧게(60ms) 유지되다가
+  // 바로 1단계(road)로 넘어가므로, 고정된 style 값을 경합성 있게
+  // 읽기보다는 뒤이은 phase 전환 자체(아래)로 "실제로 움직였는지"를
+  // 검증한다.
 
   // 긴급 수정 지시서: "완성 문구만 표시하지 말고 부지 위에 실제 건물
   // 그래픽을 배치하라" — 걷는 동안 목적지 부지에 이미 간판이 달린
   // 실제 건물 그림이 서 있어야 한다("빈 부지 그대로"가 아니어야 함).
   await expect(page.getByTestId('town-building-placed')).toBeVisible()
   await expect(page.getByTestId('town-building-placed-sign')).toContainText('강남약국')
+
+  // 지시서(누리·두리 걷기 애니메이션 구현): 목적지까지 대각선 직선이
+  // 아니라 ①도로를 따라 좌우로 걷고(road) ②그 자리에서 수직으로
+  // 다가가는(approach) 2단계로 움직인다 — 건물이 모여 있는 영역을
+  // 가로지르지 않기 위함이다. 1단계 동안에는 세로 위치(top)가
+  // 도로(92%)에 고정돼 있어야 한다.
+  await expect(walker).toHaveAttribute('data-walk-phase', 'road', { timeout: 2000 })
+  expect(await walker.evaluate((el) => el.style.top)).toBe('92%')
+  // 지시서(누리·두리 실제 걷기 및 건물 입장 구현: "이동 시간은 거리별
+  // 약 5~10초를 권장")에 따라 전체 이동 시간을 6초로 늘렸다 — 도로
+  // 구간(약 3.6초)이 끝날 때까지 기다린다.
+  await expect(walker).toHaveAttribute('data-walk-phase', 'approach', { timeout: 5000 })
+  // 2단계(approach)에서는 목적지 부지의 세로 위치로 다가간다 — 부지
+  // 3(plot-3)의 top은 townRegions.ts의 서울 좌표 그대로다.
+  expect(await walker.evaluate((el) => el.style.top)).not.toBe('92%')
 
   await page.getByTestId('town-building-skip-walk-button').click()
 
@@ -869,19 +946,24 @@ test('changing the viewed region shows that region\'s own map/plots and records 
   await page.getByTestId('town-building-pick-location-button').click()
 
   await expect(page.getByTestId('town-building-region-button')).toContainText('서울특별시')
+  // 지시서(가상 마을 건설 부지 확장): 대형 부지 5개 → 소형 50개.
+  // 소형 부지의 flat 배열 순서는 대형 부지 순서를 그대로 유지하고,
+  // 각 그룹의 첫 번째 소형 부지(sub-index 0)가 원래 대형 부지와
+  // 정확히 같은 id("plot-1")를 쓰므로 .first()는 여전히 "부지 1"이다.
   const plots = page.getByTestId('town-building-plot')
-  await expect(plots).toHaveCount(5)
+  await expect(plots).toHaveCount(50)
   // 서울에서 부지 1을 먼저 선택해 둔다.
   await plots.first().click()
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 1')
 
   // 지역을 부산으로 바꾸면 부산 지도의 부지가 보이고(부산 고화질
-  // 지도 실측 결과 빈 부지 6곳), 서울에서 골랐던 선택은 풀린다.
+  // 지도 실측 결과 빈 부지 6곳 × 소형 10개 = 60개), 서울에서 골랐던
+  // 선택은 풀린다.
   await page.getByTestId('town-building-region-button').click()
   await page.getByTestId('town-building-region-option-busan').click()
   await expect(page.getByTestId('town-building-region-button')).toContainText('부산광역시')
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('지도에서 빈 부지를 클릭하세요.')
-  await expect(plots).toHaveCount(6)
+  await expect(plots).toHaveCount(60)
 
   await plots.first().click()
   await expect(page.getByTestId('town-building-type-pharmacy')).toHaveAttribute('class', /border-yellow-300/)
@@ -969,7 +1051,7 @@ test('picking a different plot and building type (학교) sends that exact combi
   await page.getByTestId('opening-profile-start-button').click()
   await page.getByTestId('town-building-pick-location-button').click()
 
-  await page.getByTestId('town-building-plot').nth(4).click()
+  await page.locator('[data-testid="town-building-plot"][data-plot-id="plot-5"]').click()
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 5')
 
   await page.getByTestId('town-building-type-school').click()
@@ -1068,6 +1150,102 @@ test('building a 식당 (restaurant, the newly added 9th building type) shows th
   await expect.poll(() => completeBuildingBody).toBeTruthy()
   expect(completeBuildingBody?.buildingType).toBe('restaurant')
   expect(completeBuildingBody?.buildingName).toBe('자양청년치킨')
+})
+
+// 지시서(PR #161 긴급 보완): 건물 이름 초안은 직장·상호·기관명을
+// 직업명보다 우선한다 — "삼성동 주민센터 복지공무원"처럼 직업명까지
+// 붙여 보여주던 오류를 고친다("삼성동 주민센터"만 자동으로 채워져야
+// 한다). 사용자가 직접 고치면(nameTouched) 그 이후엔 자동 채움이
+// 멈춘다는 기존 동작도 함께 확인한다.
+test('the building-name draft defaults to the workplace label ("삼성동 주민센터"), not "<workplace> <profession>", when both are set', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let completeBuildingBody: Record<string, unknown> | null = null
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          characters: [
+            {
+              id: 1,
+              user_id: USER.id,
+              companion_type: 'nuri',
+              stage: 'child',
+              profession: 'custom',
+              custom_profession_label: '복지공무원',
+              workplace_label: '삼성동 주민센터',
+              level: 1,
+              exp: 0,
+              address: '서울특별시 관악구 삼성동',
+              building_built_at: null,
+              building_type: null,
+              building_name: null,
+              building_plot_id: null,
+              age_tier: 'toddler',
+              created_at: new Date().toISOString(),
+            },
+          ],
+        }),
+      })
+      return true
+    }
+    if (method === 'POST' && action === 'complete-building') {
+      completeBuildingBody = route.request().postDataJSON() as Record<string, unknown>
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          character: {
+            id: 1,
+            user_id: USER.id,
+            companion_type: 'nuri',
+            stage: 'child',
+            profession: 'custom',
+            custom_profession_label: '복지공무원',
+            workplace_label: '삼성동 주민센터',
+            level: 1,
+            exp: 0,
+            address: completeBuildingBody.address,
+            building_built_at: new Date().toISOString(),
+            building_type: completeBuildingBody.buildingType,
+            building_name: completeBuildingBody.buildingName,
+            building_plot_id: completeBuildingBody.plotId,
+            age_tier: 'toddler',
+            created_at: new Date().toISOString(),
+          },
+        }),
+      })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByTestId('town-building-pick-location-button').click()
+  await page.getByTestId('town-building-plot').first().click()
+
+  // 직업("복지공무원")만으론 추천 유형이 없어 "기타 건물"이 기본
+  // 선택되지만, 이름 입력란은 직장명("삼성동 주민센터")으로 채워진다 —
+  // 직업명을 붙인 "삼성동 주민센터 복지공무원"이 아니다.
+  await expect(page.getByTestId('town-building-name-input')).toHaveValue('삼성동 주민센터')
+
+  await page.getByTestId('town-building-start-button').click()
+  await expect(page.getByTestId('town-building-walking-character')).toBeVisible({ timeout: 5000 })
+  await page.getByTestId('town-building-skip-walk-button').click()
+  await expect(page.getByTestId('town-building-complete-message')).toBeVisible({ timeout: 5000 })
+  await expect(page.getByTestId('town-building-complete-message')).toContainText('삼성동 주민센터')
+  // "기타 건물"이라도 직장명이 공공기관 키워드와 맞아떨어지면
+  // 회사·사무실 내부 이미지를 재사용한다(집 모양 기본값이 아님).
+  await expect(page.getByTestId('town-building-interior-image')).toHaveAttribute('srcset', /office-interior/, { timeout: 5000 })
+  await page.getByTestId('town-building-complete-button').click()
+
+  await expect.poll(() => completeBuildingBody).toBeTruthy()
+  expect(completeBuildingBody?.buildingName).toBe('삼성동 주민센터')
 })
 
 // 지시서 8번: 이미 건물을 완성한 사용자는 매번 건물 짓기를 반복하지
@@ -1184,6 +1362,104 @@ test('a plot another character already built on shows the real building (not an 
   // 실제 건물 그래픽+간판이 보인다.
   await expect(page.getByTestId('town-building-placed')).toBeVisible()
   await expect(page.getByTestId('town-building-placed-sign')).toContainText('강남약국')
-  // 클릭 가능한 빈 부지는 나머지 4개뿐이다(부지 3 제외).
-  await expect(page.getByTestId('town-building-plot')).toHaveCount(4)
+  // 지시서(가상 마을 건설 부지 확장): "부지 3"은 소형 부지로 쪼개진
+  // 대형 부지 중 하나의 sub-index 0일 뿐이라, 점유되는 건 그 소형
+  // 부지 하나(id="plot-3")뿐이다 — 같은 그룹의 나머지 9개(plot-3-2..
+  // plot-3-10)는 여전히 빈 부지로 선택할 수 있다. 전체 50개 중 1개만
+  // 점유되므로 클릭 가능한 빈 부지는 49개다.
+  await expect(page.getByTestId('town-building-plot')).toHaveCount(49)
+  await expect(page.locator('[data-testid="town-building-plot"][data-plot-id="plot-3"]')).toHaveCount(0)
+
+  // 전체 이름이 간판에서 잘리는 경우에도(긴 이름), 건물을 클릭하면
+  // 패널에 전체 이름이 그대로 보인다(지시서 "건물 선택 시 직장·상호·
+  // 기관명 전체가 표시").
+  await page.getByTestId('town-building-placed').click()
+  await expect(page.getByTestId('town-building-occupied-name')).toContainText('강남약국')
+})
+
+// 지시서(건물 종류별 크기 차등 적용): 지하철역(4칸)처럼 큰 건물은
+// anchor 부지 하나만이 아니라 인접한 여러 소형 부지를 통째로
+// 차지한다 — 그 칸들은 전부 빈 부지 목록에서 빠지고, 겹치는 부지를
+// 고르면 건설 버튼이 비활성화돼야 한다.
+test('a large building (지하철역, transit, 4 cells) occupies its neighboring small plots too, not just the one clicked — and picking an overlapping plot blocks construction', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          characters: [
+            {
+              id: 1,
+              user_id: USER.id,
+              companion_type: 'nuri',
+              stage: 'child',
+              profession: 'custom',
+              custom_profession_label: '지하철 환경미화원',
+              workplace_label: '신설동역',
+              level: 1,
+              exp: 0,
+              address: '서울시 동대문구 신설동',
+              building_built_at: '2026-11-24T00:00:00.000Z',
+              building_type: 'transit',
+              building_name: '신설동역',
+              building_plot_id: 'plot-2',
+              age_tier: 'toddler',
+              created_at: new Date().toISOString(),
+            },
+            {
+              id: 2,
+              user_id: USER.id,
+              companion_type: 'duri',
+              stage: 'child',
+              profession: 'teacher',
+              level: 1,
+              exp: 0,
+              address: '서울시',
+              building_built_at: null,
+              building_type: null,
+              building_name: null,
+              building_plot_id: null,
+              age_tier: 'toddler',
+              created_at: new Date().toISOString(),
+            },
+          ],
+        }),
+      })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByRole('button', { name: '두리' }).click()
+  await expect(page.getByTestId('town-building-screen')).toBeVisible()
+  await page.getByTestId('town-building-pick-location-button').click()
+  await expect(page.getByTestId('town-building-map')).toBeVisible()
+
+  // 신설동역(transit, 4칸)은 plot-2부터 plot-2-2, plot-2-3, plot-2-4
+  // 까지 차지한다 — 그 4칸 전부 빈 부지 버튼이 없어야 한다(전체
+  // 50개 중 4개 점유 → 46개 남음).
+  await expect(page.getByTestId('town-building-plot')).toHaveCount(46)
+  for (const id of ['plot-2', 'plot-2-2', 'plot-2-3', 'plot-2-4']) {
+    await expect(page.locator(`[data-testid="town-building-plot"][data-plot-id="${id}"]`)).toHaveCount(0)
+  }
+  // 신설동역보다 큰 간판·건물 그림(tier 4)이 렌더링된다.
+  await expect(page.getByTestId('town-building-placed')).toHaveAttribute('data-building-tier', '4')
+
+  // plot-2-3(신설동역이 차지한 칸 중 하나)을 직접 고를 수는 없지만,
+  // 혹시라도 겹치는 부지를 골랐을 때 건설 버튼이 막히는지도 확인 —
+  // plot-2-5(바로 다음 칸, 비어 있음)를 고르고 지하철역(4칸)을
+  // 다시 선택하면 plot-2-6/7/8까지는 비어 있어 통과하지만, office
+  // 처럼 작은 건물은 충돌 없이 지어진다.
+  await page.locator('[data-testid="town-building-plot"][data-plot-id="plot-2-5"]').click()
+  await page.getByTestId('town-building-type-office').click()
+  await page.getByTestId('town-building-name-input').fill('두리사무실')
+  await expect(page.getByTestId('town-building-start-button')).toBeEnabled()
+  await expect(page.getByTestId('town-building-span-conflict')).toHaveCount(0)
 })

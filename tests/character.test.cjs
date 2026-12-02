@@ -215,6 +215,54 @@ async function run() {
     }
   }
 
+  // --- 지시서(PR #161 긴급 보완: 프로필 직장·상호·기관명 추가) ---
+  {
+    mock.seedUser(11, { email: 'helen@test.com' })
+    const helenCookie = cookieHeaderFor(auth, 11, 0, 'helen@test.com')
+    const helenReq = (overrides = {}) => ({ headers: { cookie: helenCookie }, ...overrides })
+    await characterHandler(helenReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        helenReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'custom', customProfessionLabel: '복지공무원', workplaceLabel: '삼성동 주민센터' } }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '직장·상호·기관명과 함께 직업을 저장하면 성공한다 (200)')
+      t.assert(res.body.character?.workplace_label === '삼성동 주민센터', '응답에 저장된 직장명이 그대로 담긴다')
+      t.assert(res.body.character?.custom_profession_label === '복지공무원', '직업명은 직장명과 별도로 저장된다')
+    }
+
+    // "처음 쓴 값 유지": workplaceLabel 없이 다시 직업만 바꿔도 기존
+    // 직장명을 지우지 않는다(building_name/address와 같은 COALESCE 원칙).
+    {
+      const res = mockRes()
+      await characterHandler(helenReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'custom', customProfessionLabel: '주무관' } }), res)
+      t.assert(res.statusCode === 200, 'workplaceLabel을 보내지 않아도 직업 변경은 성공한다 (200)')
+      t.assert(res.body.character?.workplace_label === '삼성동 주민센터', 'workplaceLabel을 다시 보내지 않으면 기존 직장명이 유지된다')
+      t.assert(res.body.character?.custom_profession_label === '주무관', '직업명만 새 값으로 바뀐다')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(helenReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'custom', customProfessionLabel: '주무관', workplaceLabel: 'x'.repeat(41) } }), res)
+      t.assert(res.statusCode === 400, '직장·상호·기관명이 40자를 넘으면 거부된다 (400)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(helenReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'custom', customProfessionLabel: '주무관', workplaceLabel: 123 } }), res)
+      t.assert(res.statusCode === 400, '문자열이 아닌 workplaceLabel은 거부된다 (400)')
+    }
+
+    {
+      const getRes = mockRes()
+      await characterHandler(helenReq({ method: 'GET', query: {} }), getRes)
+      const nuri = getRes.body.characters.find((c) => c.companion_type === 'nuri')
+      t.assert(nuri.workplace_label === '삼성동 주민센터', '새로고침(재조회) 후에도 직장명이 유지된다')
+    }
+  }
+
   // --- 지시서(프로필 주소 기반 2.5D 동네 건물 짓기 시스템 구현, 1단계):
   // 'complete-building' 액션 — 위치 선정→건설 애니메이션을 끝낸 뒤 한 번
   // 호출된다. ---
@@ -280,6 +328,180 @@ async function run() {
       const res = mockRes()
       await characterHandler(graceReq({ method: 'POST', query: { action: 'complete-building' }, body: { companionType: 'nuri', address: 123 } }), res)
       t.assert(res.statusCode === 400, '문자열이 아닌 address는 거부된다 (400)')
+    }
+  }
+
+  // --- 지시서(가상 마을 건설 부지 확장): 같은 사용자의 누리·두리가
+  // 같은 소형 부지(regionId+plotId)에 동시에 건설하지 못하도록 서버가
+  // 검증한다. ---
+  {
+    mock.seedUser(21, { email: 'iris@test.com' })
+    const irisCookie = cookieHeaderFor(auth, 21, 0, 'iris@test.com')
+    const irisReq = (overrides = {}) => ({ headers: { cookie: irisCookie }, ...overrides })
+
+    await characterHandler(irisReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+    await characterHandler(irisReq({ method: 'POST', body: { companionType: 'duri' } }), mockRes())
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        irisReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'nuri', address: '서울시', buildingType: 'office', buildingName: '누리오피스', plotId: 'plot-1-2', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '누리가 plot-1-2에 처음 건설하면 성공한다 (200)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        irisReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-1-2', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 409, '두리가 누리와 같은 부지(plot-1-2, seoul)에 건설을 시도하면 거부된다 (409)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        irisReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-1-2', regionId: 'busan' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '같은 plotId라도 regionId(지역)가 다르면 충돌이 아니다 (200)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        irisReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'nuri', address: '서울시', plotId: 'plot-1-2', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '이미 자기 건물이 있는 캐릭터가 같은 요청을 다시 보내도 자기 자신과는 충돌하지 않는다 (200, 멱등)')
+    }
+  }
+
+  // --- 지시서(건물 종류별 크기 차등 적용): 지하철역처럼 소형 부지
+  // 여러 칸을 차지하는 건물은, 겹치는 칸이 정확히 같은 plotId가
+  // 아니어도 충돌로 처리돼야 한다. ---
+  {
+    mock.seedUser(22, { email: 'jin@test.com' })
+    const jinCookie = cookieHeaderFor(auth, 22, 0, 'jin@test.com')
+    const jinReq = (overrides = {}) => ({ headers: { cookie: jinCookie }, ...overrides })
+
+    await characterHandler(jinReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+    await characterHandler(jinReq({ method: 'POST', body: { companionType: 'duri' } }), mockRes())
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        jinReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'nuri', address: '서울시', buildingType: 'transit', buildingName: '신설동역', plotId: 'plot-2', regionId: 'seoul' },
+        }),
+        res,
+      )
+      // transit(지하철역)은 4칸을 차지한다 — plot-2(0번째)부터
+      // plot-2-2, plot-2-3, plot-2-4(1~3번째)까지.
+      t.assert(res.statusCode === 200, '누리가 지하철역(4칸, transit)을 plot-2에 건설하면 성공한다 (200)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        jinReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-2-3', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 409, '두리가 신설동역이 차지한 칸(plot-2-3, 지하철역의 3번째 칸)에 건설을 시도하면 거부된다 — plotId가 정확히 같지 않아도 겹치면 충돌 (409)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        jinReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-2-5', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '신설동역이 차지한 4칸(plot-2~plot-2-4) 바로 다음 칸(plot-2-5)은 겹치지 않으므로 건설할 수 있다 (200)')
+    }
+  }
+
+  // --- 지시서(공공기관 건물 유형 추가): 'public_institution' 유형도
+  // 3칸짜리 큰 건물로 서버가 겹침을 검증한다. ---
+  {
+    mock.seedUser(23, { email: 'kim@test.com' })
+    const kimCookie = cookieHeaderFor(auth, 23, 0, 'kim@test.com')
+    const kimReq = (overrides = {}) => ({ headers: { cookie: kimCookie }, ...overrides })
+
+    await characterHandler(kimReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+    await characterHandler(kimReq({ method: 'POST', body: { companionType: 'duri' } }), mockRes())
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        kimReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: {
+            companionType: 'nuri',
+            address: '서울시',
+            buildingType: 'public_institution',
+            buildingName: '삼성동 주민센터',
+            plotId: 'plot-4',
+            regionId: 'seoul',
+          },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '누리가 공공기관(3칸, public_institution)을 plot-4에 건설하면 성공한다 (200)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        kimReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-4-3', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 409, '두리가 삼성동 주민센터가 차지한 칸(plot-4-3, 3번째 칸)에 건설을 시도하면 거부된다 (409)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        kimReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-4-4', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '삼성동 주민센터가 차지한 3칸(plot-4~plot-4-3) 바로 다음 칸(plot-4-4)은 겹치지 않으므로 건설할 수 있다 (200)')
     }
   }
 

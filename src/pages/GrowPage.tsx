@@ -621,7 +621,7 @@ export default function GrowPage() {
     try {
       let latest = await createCharacter(companionType)
       if (profile.profession) {
-        latest = await setProfession(companionType, 'custom', profile.profession)
+        latest = await setProfession(companionType, 'custom', profile.profession, profile.workplace || undefined)
       }
       wallet.grantInitialAllowance(GROW_INITIAL_ALLOWANCE_WON)
       setOnboardingFor(null)
@@ -1204,6 +1204,7 @@ export default function GrowPage() {
                             profession: character.profession,
                             customProfessionLabel: character.customProfessionLabel,
                             buildingName: character.buildingName,
+                            workplaceLabel: character.workplaceLabel,
                           })
                         : BACKGROUND_SCENES[inventory.equippedBackground]
                     }
@@ -1486,6 +1487,7 @@ export default function GrowPage() {
           error={buildingError}
           profession={characters.find((c) => c.companionType === buildingFor)?.profession ?? null}
           customProfessionLabel={characters.find((c) => c.companionType === buildingFor)?.customProfessionLabel ?? null}
+          workplaceLabel={characters.find((c) => c.companionType === buildingFor)?.workplaceLabel ?? null}
           ageTier={characters.find((c) => c.companionType === buildingFor)?.ageTier ?? 'toddler'}
           occupiedPlots={characters
             .filter((c) => c.companionType !== buildingFor && c.buildingPlotId && c.buildingType && c.buildingName)

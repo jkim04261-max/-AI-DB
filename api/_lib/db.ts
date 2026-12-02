@@ -365,10 +365,23 @@ export function ensureCharacterTables() {
       await sql`
         ALTER TABLE characters ADD COLUMN IF NOT EXISTS building_region_id TEXT
       `
+      // 지시서(프로필 직장·상호·기관명 추가): 기존엔 "직업" 자유 입력
+      // 한 칸에 "삼성동 주민센터 복지공무원"처럼 직장명까지 같이
+      // 적을 수밖에 없어서, 건물 이름·배경 분류가 전부 그 뒤섞인
+      // 문자열을 썼다(예: 건물 이름에 직업명까지 그대로 붙어 나옴).
+      // workplace_label을 profession/custom_profession_label과 별도
+      // 컬럼으로 둬서 "직장·상호·기관명"만 따로 저장·관리한다 —
+      // nullable이라 기존 캐릭터 행에는 영향이 없다.
+      await sql`
+        ALTER TABLE characters ADD COLUMN IF NOT EXISTS workplace_label TEXT
+      `
+      // 지시서(건물 종류별 크기 차등 적용): 지하철역·철도역을 위한
+      // 'transit' 유형 추가 — CHECK 제약을 매번 DROP 후 다시 추가하는
+      // 기존 방식 그대로, 허용값만 넓힌다(기존 행에는 영향 없음).
       await sql`ALTER TABLE characters DROP CONSTRAINT IF EXISTS characters_building_type_check`
       await sql`
         ALTER TABLE characters ADD CONSTRAINT characters_building_type_check
-        CHECK (building_type IS NULL OR building_type IN ('store', 'office', 'school', 'hospital', 'pharmacy', 'factory', 'religious', 'restaurant', 'other'))
+        CHECK (building_type IS NULL OR building_type IN ('store', 'office', 'school', 'hospital', 'pharmacy', 'factory', 'religious', 'restaurant', 'transit', 'public_institution', 'other'))
       `
     })().catch((err) => {
       characterTablesReady = null
@@ -742,10 +755,11 @@ export interface CharacterRow {
   reset_at: string | null
   address: string | null
   building_built_at: string | null
-  building_type: 'store' | 'office' | 'school' | 'hospital' | 'pharmacy' | 'factory' | 'religious' | 'restaurant' | 'other' | null
+  building_type: 'store' | 'office' | 'school' | 'hospital' | 'pharmacy' | 'factory' | 'religious' | 'restaurant' | 'transit' | 'public_institution' | 'other' | null
   building_name: string | null
   building_plot_id: string | null
   building_region_id: string | null
+  workplace_label: string | null
   created_at: string
 }
 

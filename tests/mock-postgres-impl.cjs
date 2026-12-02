@@ -473,9 +473,26 @@ function sql(strings, ...values) {
           building_name: row.building_name ?? null,
           building_plot_id: row.building_plot_id ?? null,
           building_region_id: row.building_region_id ?? null,
+          workplace_label: row.workplace_label ?? null,
           created_at: new Date().toISOString(),
         },
       ],
+    })
+  }
+
+  // --- api/character.ts: handleCompleteBuilding's same-user sibling-plot
+  // conflict check (지시서 가상 마을 건설 부지 확장 → 건물 종류별 크기
+  // 차등 적용) — binds [userId, characterId, regionId]. Checked before
+  // any other 'FROM characters' matcher since this one is also a plain
+  // SELECT. BUILDING_SIZE_TIER와 plotSpanIdsFromAnchor는
+  // api/character.ts와 반드시 같은 값·규칙이어야 한다. ---
+  if (has(text, 'SELECT id, building_plot_id, building_type FROM characters')) {
+    const [userId, characterId, regionId] = values
+    const rows = state.characters.filter(
+      (c) => c.user_id === userId && c.id !== characterId && c.building_region_id === regionId && c.building_plot_id != null,
+    )
+    return Promise.resolve({
+      rows: rows.map((c) => ({ id: c.id, building_plot_id: c.building_plot_id, building_type: c.building_type })),
     })
   }
 
@@ -519,6 +536,7 @@ function sql(strings, ...values) {
           building_name: row.building_name ?? null,
           building_plot_id: row.building_plot_id ?? null,
           building_region_id: row.building_region_id ?? null,
+          workplace_label: row.workplace_label ?? null,
           created_at: new Date().toISOString(),
         },
       ],
@@ -605,11 +623,15 @@ function sql(strings, ...values) {
   // no FROM clause at all). PR #65: now also sets custom_profession_label
   // in the same statement. ---
   if (has(text, 'UPDATE characters')) {
-    const [profession, customProfessionLabel, userId, companionType] = values
+    // 지시서(PR #161 긴급 보완): workplace_label = COALESCE($4, workplace_label)
+    // 가 4번째 바인드로 추가됐다 — 직업 변경 호출부가 workplaceLabel을
+    // 안 보내면(undefined/null) 기존 값을 유지한다("처음 쓴 값 유지").
+    const [profession, customProfessionLabel, workplaceLabel, userId, companionType] = values
     const row = state.characters.find((c) => c.user_id === userId && c.companion_type === companionType)
     if (!row) return Promise.resolve({ rows: [] })
     row.profession = profession
     row.custom_profession_label = customProfessionLabel
+    row.workplace_label = workplaceLabel || row.workplace_label || null
     const now = new Date().toISOString()
     return Promise.resolve({
       rows: [
@@ -633,6 +655,7 @@ function sql(strings, ...values) {
           building_name: row.building_name ?? null,
           building_plot_id: row.building_plot_id ?? null,
           building_region_id: row.building_region_id ?? null,
+          workplace_label: row.workplace_label ?? null,
           created_at: now,
         },
       ],
@@ -670,6 +693,7 @@ function sql(strings, ...values) {
               building_name: row.building_name ?? null,
               building_plot_id: row.building_plot_id ?? null,
               building_region_id: row.building_region_id ?? null,
+              workplace_label: row.workplace_label ?? null,
               created_at: now,
             },
           ]
@@ -703,6 +727,7 @@ function sql(strings, ...values) {
         building_name: c.building_name ?? null,
         building_plot_id: c.building_plot_id ?? null,
         building_region_id: c.building_region_id ?? null,
+        workplace_label: c.workplace_label ?? null,
         created_at: now,
       }))
     return Promise.resolve({ rows })
@@ -738,6 +763,7 @@ function sql(strings, ...values) {
       building_name: null,
       building_plot_id: null,
       building_region_id: null,
+      workplace_label: null,
     })
     return Promise.resolve({
       rows: [
@@ -761,6 +787,7 @@ function sql(strings, ...values) {
           building_name: null,
           building_plot_id: null,
           building_region_id: null,
+          workplace_label: null,
           created_at: now,
         },
       ],

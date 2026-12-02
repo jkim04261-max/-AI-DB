@@ -4,6 +4,7 @@ import type { AgeTier } from '../../data/characterAge'
 import type { ProfessionId } from '../../data/characterProfessions'
 import { PROFESSION_LABEL } from '../../data/characterProfessions'
 import {
+  BUILDING_SIZE_TIER,
   BUILDING_TYPES,
   BUILDING_TYPE_ICON,
   BUILDING_TYPE_IMAGE,
@@ -15,8 +16,10 @@ import {
 import { fullBodyPortraitSrc } from '../../data/characterFullBody'
 import { walkingPortraitSrc } from '../../data/characterWalking'
 import { useImageFallback } from '../../hooks/useImageFallback'
-import { buildingInteriorFor } from '../../data/buildingInteriors'
-import { DEFAULT_REGION_ID, TOWN_REGIONS, guessRegionIdFromAddress, townRegionById } from '../../data/townRegions'
+import { sceneForCharacterBackground } from '../../data/buildingInteriors'
+import { suggestedBuildingTypeFromKeywords } from '../../data/jobBackgroundCategories'
+import type { SceneTheme } from '../../data/growthScenes'
+import { DEFAULT_REGION_ID, TOWN_REGIONS, guessRegionIdFromAddress, plotSpanIds, townRegionById } from '../../data/townRegions'
 
 const COMPANION_LABEL: Record<CompanionType, string> = { nuri: '누리', duri: '두리' }
 const DEFAULT_ADDRESS = '우리 동네'
@@ -26,15 +29,26 @@ type BuildingStep = 'intro' | 'wizard' | 'building' | 'walking' | 'entering'
 // 건물 유형별 내부 이미지(PC/모바일 두 해상도) — 건물 입장
 // 직전(entering 단계)에만 마운트되므로, 선택된 유형 1장만 실제로
 // 네트워크에서 받아온다(지시서 "9장을 한꺼번에 로딩하지 마세요").
-function BuildingInteriorImage({ type, alt }: { type: BuildingType; alt: string }) {
-  const { pc, mobile } = buildingInteriorFor(type)
+//
+// 지시서(PR #161 긴급 보완): "건설 완료 화면"도 AI 키우기 메인
+// 화면(GrowPage)과 똑같은 sceneForCharacterBackground()로 내부 배경을
+// 고른다 — 전엔 이 화면만 buildingType 그대로(buildingInteriorFor)를
+// 써서, buildingType이 'other'인 직업(예: 복지공무원)은 직업군 분류를
+// 거치지 않고 집 모양 other-interior가 그대로 나왔다. 사용자가 뚜렷한
+// 유형(상가·회사 등)을 직접 골랐다면 sceneForCharacterBackground가
+// 그 유형을 그대로 존중하므로 동작은 바뀌지 않는다.
+function BuildingInteriorImage({ scene, buildingType, alt }: { scene: SceneTheme; buildingType: BuildingType; alt: string }) {
   return (
     <img
       data-testid="town-building-interior-image"
-      data-building-type={type}
-      src={pc}
-      srcSet={`${mobile} 768w, ${pc} 1280w`}
-      sizes="(max-width: 640px) 100vw, 1400px"
+      // data-building-type은 사용자가 고른 건물 유형 그대로(e2e가 이
+      // 속성으로 "약국을 지었으면 약국 내부가 뜬다"를 검증) — 실제로
+      // 쓰인 배경 이미지(scene)와는 분리한다. buildingType이 'other'일
+      // 때 scene이 직업군별 이미지를 쓰더라도 이 값은 그대로 'other'다.
+      data-building-type={buildingType}
+      src={scene.backgroundImageSrc}
+      srcSet={scene.backgroundImageSrcSet}
+      sizes={scene.backgroundImageSizes}
       loading="lazy"
       alt={alt}
       className="absolute inset-0 h-full w-full object-cover"
@@ -52,38 +66,60 @@ function BuildingInteriorImage({ type, alt }: { type: BuildingType; alt: string 
 // 그래픽. 지도(와이드 화면)와 걷기/입장 화면에서 공통으로 쓴다 —
 // 부지 좌표(%)에 bottom-center 기준으로 배치해 건물이 "땅 위에 선"
 // 것처럼 보이게 한다.
+// 지시서(가상 마을 건설 부지 확장): 지도 1장에 최대 50~60채가 들어가면
+// 기존 크기(sm:h-20 w-24)로는 서로 겹친다 — 간판·건물 그림을
+// 줄이고, 간판 글자는 더 짧게 잘라 보이되(onClick으로 선택하면
+// 전체 이름이 보이도록) 클릭 가능하게 한다(지시서 "건물 선택 시
+// 직장·상호·기관명 전체가 표시").
+// 지시서(건물 종류별 크기 차등 적용): 모든 건물을 같은 크기로
+// 그리지 않는다 — BUILDING_SIZE_TIER(차지하는 소형 부지 칸 수)에
+// 비례해 간판·건물 그림 자체를 키운다(기본 1칸 크기 대비 배율).
+const TIER_SCALE: Record<number, number> = { 1: 1, 2: 1.35, 3: 1.7, 4: 2.1 }
+
 function BuildingMarker({
   left,
   top,
   buildingType,
   buildingName,
+  tier = 1,
   dimmed,
+  onSelect,
 }: {
   left: number
   top: number
   buildingType: BuildingType
   buildingName: string
+  tier?: number
   dimmed?: boolean
+  onSelect?: () => void
 }) {
+  const Tag = onSelect ? 'button' : 'div'
+  const scale = TIER_SCALE[tier] ?? 1
   return (
-    <div
+    <Tag
+      type={onSelect ? 'button' : undefined}
       data-testid="town-building-placed"
       data-plot-building-type={buildingType}
-      className={`pointer-events-none absolute flex -translate-x-1/2 -translate-y-full flex-col items-center ${dimmed ? 'opacity-80' : ''}`}
+      data-building-tier={tier}
+      onClick={onSelect}
+      title={buildingName}
+      className={`absolute flex -translate-x-1/2 -translate-y-full flex-col items-center ${onSelect ? 'cursor-pointer' : 'pointer-events-none'} ${dimmed ? 'opacity-80' : ''}`}
       style={{ left: `${left}%`, top: `${top}%` }}
     >
       <div
         data-testid="town-building-placed-sign"
-        className="mb-0.5 max-w-[7rem] truncate rounded-md border border-amber-300/70 bg-amber-100/95 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900 shadow sm:text-xs"
+        style={{ maxWidth: `${3.5 * scale}rem`, fontSize: `${8 * Math.min(scale, 1.5)}px` }}
+        className="mb-0.5 truncate rounded-md border border-amber-300/70 bg-amber-100/95 px-1 py-0.5 font-extrabold text-amber-900 shadow"
       >
         {buildingName}
       </div>
       <img
         src={BUILDING_TYPE_IMAGE[buildingType]}
         alt={`${buildingName} 건물`}
-        className="h-16 w-20 object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.45)] sm:h-20 sm:w-24"
+        style={{ width: `${2.25 * scale}rem`, height: `${1.75 * scale}rem` }}
+        className="object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.45)]"
       />
-    </div>
+    </Tag>
   )
 }
 
@@ -95,6 +131,7 @@ export default function TownBuildingScreen({
   error,
   profession,
   customProfessionLabel,
+  workplaceLabel,
   ageTier,
   occupiedPlots = [],
   initialRegionId = null,
@@ -106,6 +143,10 @@ export default function TownBuildingScreen({
   error: string | null
   profession: ProfessionId | null
   customProfessionLabel: string | null
+  // 지시서(프로필 직장·상호·기관명 추가): 등록돼 있으면 건물 이름
+  // 초안에서 직업명보다 우선한다 — "삼성동 주민센터"처럼 실제
+  // 일터 이름이 있는데 직업명("복지공무원")을 간판에 쓰면 안 된다.
+  workplaceLabel: string | null
   ageTier: AgeTier
   occupiedPlots?: { regionId: string | null; plotId: string; buildingType: BuildingType; buildingName: string }[]
   // 이 캐릭터가 이미 건물을 지었다면 그 지역(building_region_id)을,
@@ -118,6 +159,10 @@ export default function TownBuildingScreen({
   const [step, setStep] = useState<BuildingStep>('intro')
   const [progress, setProgress] = useState(0)
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null)
+  // 지시서(가상 마을 건설 부지 확장): 지도 위 간판 글자는 좁은
+  // 자리 때문에 줄여 보이지만(BuildingMarker), 클릭하면 이 패널에
+  // 직장·상호·기관명 전체를 보여준다.
+  const [selectedOccupiedName, setSelectedOccupiedName] = useState<string | null>(null)
   const [buildingType, setBuildingType] = useState<BuildingType | null>(null)
   const [viewedRegionId, setViewedRegionId] = useState<string>(
     initialRegionId ?? guessRegionIdFromAddress(address) ?? DEFAULT_REGION_ID,
@@ -147,24 +192,32 @@ export default function TownBuildingScreen({
   const displayAddress = address.trim().length > 0 ? address.trim() : DEFAULT_ADDRESS
   const label = COMPANION_LABEL[companionType]
   const professionLabel = profession === 'custom' ? (customProfessionLabel ?? '') : profession ? PROFESSION_LABEL[profession] : ''
+  // 지시서(PR #161 긴급 보완): 직장·상호·기관명이 등록돼 있으면 건물
+  // 이름 초안에서 직업명보다 우선한다 — "삼성동 주민센터 복지공무원"
+  // 처럼 직업명까지 붙여 보여주던 오류를 고친다("삼성동 주민센터"만).
+  const nameDraftSource = workplaceLabel || professionLabel
   const nameFieldLabel = buildingType ? buildingNameFieldLabel(buildingType) : '건물 이름'
 
-  // 유형을 아직 고르지 않았으면 직업 기준 추천 유형을 1회 기본 선택.
+  // 유형을 아직 고르지 않았으면 추천 유형을 1회 기본 선택 — 직장·
+  // 상호·기관명이나 자유 입력 직업명에 구체적인 키워드(예: "한국전력
+  // 공사", "지하철")가 있으면 그걸 우선하고, 없으면 기존처럼 등록
+  // 직업 카테고리로 추천한다. 어느 쪽이든 사용자가 직접 바꿀 수 있다.
   useEffect(() => {
     if (buildingType !== null) return
-    setBuildingType(suggestedBuildingType(profession))
+    setBuildingType(suggestedBuildingTypeFromKeywords(customProfessionLabel, workplaceLabel) ?? suggestedBuildingType(profession))
     // eslint 규칙(react-hooks/exhaustive-deps)과 달리, 이 효과는 "최초
     // 1회만 추천값을 채운다"는 의도라 buildingType을 의존성에 넣지
     // 않는다(넣으면 사용자가 직접 바꾼 값을 다시 덮어쓰게 된다).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profession])
 
-  // professionLabel이 뒤늦게 로드되거나 buildingType이 바뀌면, 사용자가
-  // 아직 직접 고치지 않은 한(nameTouched) 계속 최신 초안으로 다시 채운다.
+  // nameDraftSource(직장명 우선, 없으면 직업명)가 뒤늦게 로드되거나
+  // buildingType이 바뀌면, 사용자가 아직 직접 고치지 않은 한(nameTouched)
+  // 계속 최신 초안으로 다시 채운다.
   useEffect(() => {
     if (nameTouched) return
-    if (professionLabel) setBuildingName(professionLabel.replace(/\(.*\)$/, '').trim())
-  }, [professionLabel, nameTouched])
+    if (nameDraftSource) setBuildingName(nameDraftSource.replace(/\(.*\)$/, '').trim())
+  }, [nameDraftSource, nameTouched])
 
   const { src: walkingSrc, onError: handleWalkingError } = useImageFallback(
     walkingPortraitSrc(companionType, ageTier),
@@ -172,7 +225,39 @@ export default function TownBuildingScreen({
   )
 
   const selectedPlot = useMemo(() => viewedRegion.plots.find((p) => p.id === selectedPlotId) ?? null, [viewedRegion, selectedPlotId])
-  const canBuild = selectedPlot !== null && buildingType !== null && buildingName.trim().length > 0
+
+  // 지시서(건물 종류별 크기 차등 적용): 이 지역에서 이미 지어진 건물이
+  // 차지하는 칸 전부(앵커 1칸이 아니라 건물 유형별 크기만큼)를
+  // 모아, 빈 부지 목록에서 제외하고 중복 건설을 막는다.
+  const occupiedSpanIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const p of occupiedPlots) {
+      if ((p.regionId ?? DEFAULT_REGION_ID) !== viewedRegionId) continue
+      for (const id of plotSpanIds(viewedRegion, p.plotId, BUILDING_SIZE_TIER[p.buildingType])) ids.add(id)
+    }
+    return ids
+  }, [occupiedPlots, viewedRegion, viewedRegionId])
+
+  // 지금 고른 건물 유형이라면 선택한 부지부터 몇 칸을 차지할지 미리
+  // 계산해, 그중 하나라도 이미 다른 건물이 차지한 칸이면 건설을 막는다
+  // (서버도 같은 규칙으로 한 번 더 검증한다 — api/character.ts 참고).
+  const prospectiveSpanIds = useMemo(
+    () => (selectedPlot && buildingType ? plotSpanIds(viewedRegion, selectedPlot.id, BUILDING_SIZE_TIER[buildingType]) : []),
+    [selectedPlot, buildingType, viewedRegion],
+  )
+  const spanConflict = prospectiveSpanIds.some((id) => occupiedSpanIds.has(id))
+  const canBuild = selectedPlot !== null && buildingType !== null && buildingName.trim().length > 0 && !spanConflict
+
+  // 지시서(PR #161 긴급 보완): "건설 완료 화면"도 AI 키우기 메인 화면과
+  // 동일한 sceneForCharacterBackground() 결과를 쓴다(통일) — buildingName은
+  // 아직 사용자가 쓰고 있는 입력값(건물명도 키워드 단서로 쓰이므로)을 반영.
+  const enteringScene = useMemo(
+    () =>
+      buildingType
+        ? sceneForCharacterBackground({ buildingType, profession, customProfessionLabel, buildingName, workplaceLabel })
+        : null,
+    [buildingType, profession, customProfessionLabel, buildingName, workplaceLabel],
+  )
 
   // 'building' 단계에 들어서면 0→100%까지 자동으로 차오른다 — 약
   // 2.5초(150ms * 약 17회) 동안 건물이 완성되는 연출(지시서 2번).
@@ -193,18 +278,46 @@ export default function TownBuildingScreen({
   }, [step])
 
   // 'walking' 단계 — 캐릭터가 동네 도로를 따라 선택한 부지까지 실제로
-  // 좌우로 이동한다(지시서 3번: "화면 중앙에서 제자리로 움직이거나
-  // 버튼 클릭 즉시 전환되는 방식은 완료로 인정하지 않는다"). 출발
-  // 지점(왼쪽 가장자리, 인도 위)에서 목적지(선택한 부지)까지 2.4초
-  // 동안 translateX로 가로질러 걷고, 도착하면 'entering'(건물 외부 전체
-  // 화면 → 문 안으로 들어가는 연출)으로 넘어간다. "애니메이션
-  // 건너뛰기"를 누르면 즉시 'entering'으로 넘어간다.
+  // 이동한다(지시서 3번: "화면 중앙에서 제자리로 움직이거나 버튼 클릭
+  // 즉시 전환되는 방식은 완료로 인정하지 않는다").
+  //
+  // 지시서(누리·두리 걷기 애니메이션 구현): 부지가 50~60개로 늘어난
+  // 뒤에는(fix/town-plot-expansion) 출발점에서 목적지까지 대각선
+  // 직선으로 걸으면 중간에 다른 건물들을 그대로 관통하는 것처럼
+  // 보인다. 3D 엔진이나 실제 충돌 판정 없이도 "건물을 뚫고 지나가지
+  // 않는 것처럼" 보이게 하는 가장 단순한 방법은, 모든 부지보다 아래
+  // 쪽에 있는 가상의 "도로"(ROAD_TOP)를 하나 두고 2단계로 걷는 것이다:
+  // 1단계(road) — 도로를 따라 좌우로 걸어 목적지와 같은 가로 위치까지
+  // 간다. 2단계(approach) — 그 자리에서 도로를 벗어나 목적지 부지까지
+  // 수직으로 다가간다. 두 구간 다 부지들이 모여 있는 영역을 가로지르지
+  // 않으므로, 완벽한 경로탐색은 아니지만 건물을 관통하지 않는다.
   const WALK_START_LEFT = 6
-  const WALK_DURATION_MS = 2400
+  const ROAD_TOP = 92
+  // 지시서(누리·두리 실제 걷기 및 건물 입장 구현): "이동 시간은
+  // 거리별 약 5~10초를 권장" — 기존 2.4초는 너무 짧아 걷는 느낌이
+  // 거의 안 났다. 6초로 늘리고, 반복 이용자를 위해 건너뛰기 버튼은
+  // 그대로 둔다.
+  const WALK_DURATION_MS = 6000
+  // 처음 한 프레임은 출발 지점에 transition 없이 그대로 멈춰 있다가
+  // (CSS transition은 "값이 실제로 바뀔 때"만 재생되므로, 마운트
+  // 직후 바로 목적지 값으로 렌더링하면 아예 애니메이션 없이 순간
+  // 이동해 버린다) 이 지연 이후에야 목적지로 값을 바꿔 1단계(road)
+  // 이동을 재생한다.
+  const WALK_START_DELAY_MS = 60
+  const WALK_ROAD_MS = Math.round(WALK_DURATION_MS * 0.6)
+  const WALK_APPROACH_MS = WALK_DURATION_MS - WALK_ROAD_MS
+  const [walkPhase, setWalkPhase] = useState<'start' | 'road' | 'approach'>('start')
   const walkTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     if (step !== 'walking' || skipWalking) return
-    walkTimeoutRef.current = setTimeout(() => setStep('entering'), WALK_DURATION_MS)
+    setWalkPhase('start')
+    walkTimeoutRef.current = setTimeout(() => {
+      setWalkPhase('road')
+      walkTimeoutRef.current = setTimeout(() => {
+        setWalkPhase('approach')
+        walkTimeoutRef.current = setTimeout(() => setStep('entering'), WALK_APPROACH_MS)
+      }, WALK_ROAD_MS)
+    }, WALK_START_DELAY_MS)
     return () => {
       if (walkTimeoutRef.current) clearTimeout(walkTimeoutRef.current)
     }
@@ -240,6 +353,10 @@ export default function TownBuildingScreen({
 
   const walkTargetLeft = selectedPlot ? selectedPlot.left : 50
   const walkTargetTop = selectedPlot ? selectedPlot.top : 70
+  // 이동 방향에 따라 캐릭터가 좌우로 자연스럽게 반전된다(지시서) —
+  // 1단계(road)에서 걷는 가로 방향을 기준으로 정하고, 2단계(approach,
+  // 수직 이동)에서는 그 방향을 그대로 유지한다.
+  const walkFacingRight = walkTargetLeft >= WALK_START_LEFT
 
   return (
     <div
@@ -362,6 +479,9 @@ export default function TownBuildingScreen({
                     // 다른 캐릭터가 이미 지은 부지는 빈 부지 핀 대신
                     // 실제 건물 그래픽을 보여주고, 클릭(재건설)을 막는다
                     // (지시서 "이미 건설된 부지에는 중복 건설되지 않도록").
+                    // 이 앵커(건물을 지을 때 고른 바로 그 부지)에서만
+                    // 마커를 그린다 — 나머지 차지한 칸은 occupiedSpanIds가
+                    // 아래에서 빈 부지 목록에서 걸러낸다.
                     if (occupied) {
                       return (
                         <BuildingMarker
@@ -370,10 +490,23 @@ export default function TownBuildingScreen({
                           top={plot.top}
                           buildingType={occupied.buildingType}
                           buildingName={occupied.buildingName}
+                          tier={BUILDING_SIZE_TIER[occupied.buildingType]}
+                          onSelect={() => {
+                            setSelectedPlotId(null)
+                            setSelectedOccupiedName(occupied.buildingName)
+                          }}
                         />
                       )
                     }
+                    // 다른 건물이 차지한 칸(앵커가 아닌 나머지 칸)은 빈
+                    // 부지 버튼 자체를 렌더링하지 않는다 — 큰 건물이
+                    // 이웃 부지를 통합한 자리라는 뜻.
+                    if (occupiedSpanIds.has(plot.id)) return null
                     const isSelected = plot.id === selectedPlotId
+                    // 지금 고른 건물 유형이 이 부지에서 시작한다면 몇 칸을
+                    // 차지할지 미리 보여준다(선택 중인 칸은 전부 노란
+                    // 테두리로 강조).
+                    const isInProspectiveSpan = isSelected ? false : prospectiveSpanIds.includes(plot.id) && selectedPlot !== null
                     return (
                       <button
                         key={plot.id}
@@ -381,10 +514,23 @@ export default function TownBuildingScreen({
                         data-testid="town-building-plot"
                         data-plot-id={plot.id}
                         data-selected={isSelected}
-                        onClick={() => setSelectedPlotId(plot.id)}
+                        onClick={() => {
+                          setSelectedOccupiedName(null)
+                          setSelectedPlotId(plot.id)
+                        }}
                         aria-label={`빈 부지 ${plot.label}${isSelected ? ' (선택됨)' : ''}`}
-                        className={`absolute flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-4 shadow-[0_0_14px_rgba(0,0,0,0.5)] transition-transform hover:scale-110 sm:h-12 sm:w-12 ${
-                          isSelected ? 'border-yellow-300 bg-yellow-400/40' : 'border-transparent bg-transparent'
+                        // 지시서(가상 마을 건설 부지 확장): 지도 1장에 최대
+                        // 50~60개 소형 부지가 들어가면서, 기존 원 크기(h-10/
+                        // h-12)로는 바로 옆 부지와 겹친다 — 부지 간격(±3%p)에
+                        // 맞춰 더 작은 원으로 줄인다.
+                        className={`absolute flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 shadow-[0_0_10px_rgba(0,0,0,0.5)] transition-transform hover:scale-125 sm:h-5 sm:w-5 ${
+                          isSelected
+                            ? spanConflict
+                              ? 'border-rose-400 bg-rose-400/40'
+                              : 'border-yellow-300 bg-yellow-400/40'
+                            : isInProspectiveSpan
+                              ? 'border-yellow-200/80 bg-yellow-300/20'
+                              : 'border-emerald-200/50 bg-transparent'
                         }`}
                         style={{ left: `${plot.left}%`, top: `${plot.top}%` }}
                       />
@@ -433,6 +579,16 @@ export default function TownBuildingScreen({
                 <p data-testid="town-building-selected-plot" className="pl-7 text-xs text-emerald-200/70">
                   {selectedPlot ? `선택한 부지: ${selectedPlot.label}` : '지도에서 빈 부지를 클릭하세요.'}
                 </p>
+                {selectedOccupiedName && (
+                  <p data-testid="town-building-occupied-name" className="pl-7 text-xs font-bold text-amber-200">
+                    🏢 이미 지어진 건물: {selectedOccupiedName}
+                  </p>
+                )}
+                {spanConflict && (
+                  <p data-testid="town-building-span-conflict" className="pl-7 text-xs font-bold text-rose-300">
+                    ⚠️ 이 건물 크기만큼 자리가 부족해요. 다른 부지를 선택하거나 더 작은 건물 유형을 골라주세요.
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -550,28 +706,63 @@ export default function TownBuildingScreen({
                 top={viewedRegion.plots.find((p) => p.id === plot.plotId)?.top ?? 0}
                 buildingType={plot.buildingType}
                 buildingName={plot.buildingName}
+                tier={BUILDING_SIZE_TIER[plot.buildingType]}
                 dimmed
               />
             ))}
             {/* 목적지 건물 — 방금 지은 건물 그래픽+상호명 간판을 부지
                 자리에 실제로 그려 넣는다(긴급 수정 지시서 1·2번: 완성
                 문구만 표시하지 말고 지도 위에 실제 건물을 배치). */}
-            <BuildingMarker left={walkTargetLeft} top={walkTargetTop} buildingType={buildingType} buildingName={buildingName || nameFieldLabel} />
+            <BuildingMarker
+              left={walkTargetLeft}
+              top={walkTargetTop}
+              buildingType={buildingType}
+              buildingName={buildingName || nameFieldLabel}
+              tier={BUILDING_SIZE_TIER[buildingType]}
+            />
 
-            {/* 지시서(1단계 PR #156) 6번: 제자리 바운스가 아니라 실제
-                좌우 이동 — 도로/인도를 따라 출발지(왼쪽)에서 목적지
-                (선택한 부지)까지 translateX로 걸어간다. 이동 방향에
-                따라 scaleX로 좌우 반전한다. */}
+            {/* 지시서(누리·두리 걷기 애니메이션 구현): 대각선 직선이
+                아니라 2단계로 걷는다 — ①도로(ROAD_TOP)를 따라 좌우로
+                걸어 목적지와 같은 가로 위치까지 간 뒤, ②그 자리에서
+                목적지 부지까지 수직으로 다가간다(건물이 모여 있는
+                영역을 가로지르지 않기 위함). 이동 방향(가로 이동 중)에
+                따라 scaleX로 좌우 반전하고, 수직 이동 구간에서는 그
+                방향을 그대로 유지한다. */}
             <div
               data-testid="town-building-walking-character"
-              className="absolute h-20 w-20 transition-all ease-linear sm:h-28 sm:w-28"
-              style={{
-                left: `${skipWalking ? walkTargetLeft : WALK_START_LEFT}%`,
-                top: `${walkTargetTop}%`,
-                transitionDuration: skipWalking ? '0ms' : `${WALK_DURATION_MS}ms`,
-                transform: `translate(-50%, -20%) scaleX(${walkTargetLeft >= WALK_START_LEFT ? 1 : -1})`,
-                transitionProperty: 'left',
-              }}
+              data-walk-phase={walkPhase}
+              className="absolute h-20 w-20 ease-linear sm:h-28 sm:w-28"
+              style={
+                skipWalking
+                  ? {
+                      left: `${walkTargetLeft}%`,
+                      top: `${walkTargetTop}%`,
+                      transitionDuration: '0ms',
+                      transform: `translate(-50%, -20%) scaleX(${walkFacingRight ? 1 : -1})`,
+                    }
+                  : walkPhase === 'start'
+                    ? {
+                        left: `${WALK_START_LEFT}%`,
+                        top: `${ROAD_TOP}%`,
+                        transitionDuration: '0ms',
+                        transform: `translate(-50%, -20%) scaleX(${walkFacingRight ? 1 : -1})`,
+                      }
+                    : walkPhase === 'road'
+                      ? {
+                          left: `${walkTargetLeft}%`,
+                          top: `${ROAD_TOP}%`,
+                          transitionProperty: 'left',
+                          transitionDuration: `${WALK_ROAD_MS}ms`,
+                          transform: `translate(-50%, -20%) scaleX(${walkFacingRight ? 1 : -1})`,
+                        }
+                      : {
+                          left: `${walkTargetLeft}%`,
+                          top: `${walkTargetTop}%`,
+                          transitionProperty: 'top',
+                          transitionDuration: `${WALK_APPROACH_MS}ms`,
+                          transform: `translate(-50%, -20%) scaleX(${walkFacingRight ? 1 : -1})`,
+                        }
+              }
             >
               <img
                 src={walkingSrc}
@@ -612,28 +803,44 @@ export default function TownBuildingScreen({
               }`}
             />
             {enteringPhase !== 'interior' && (
-              <BuildingMarker left={walkTargetLeft} top={walkTargetTop} buildingType={buildingType} buildingName={buildingName || nameFieldLabel} />
+              <BuildingMarker
+                left={walkTargetLeft}
+                top={walkTargetTop}
+                buildingType={buildingType}
+                buildingName={buildingName || nameFieldLabel}
+                tier={BUILDING_SIZE_TIER[buildingType]}
+              />
             )}
             {/* 내부 이미지는 문 애니메이션이 시작되는 시점(= 실제 표시
                 직전)에야 마운트한다 — 'exterior' 단계에서는 아예 DOM에
                 없으므로 외부 화면만 보고 바로 나가는 경우 내부 이미지를
                 받아오지 않는다(지시서 "건물 입장 직전에 1장만 미리
                 로딩"). */}
-            {enteringPhase !== 'exterior' && (
+            {enteringPhase !== 'exterior' && enteringScene && (
               <div
                 className={`absolute inset-0 transition-opacity duration-500 ${enteringPhase === 'interior' ? 'opacity-100' : 'opacity-0'}`}
               >
-                <BuildingInteriorImage type={buildingType} alt={`${buildingName || nameFieldLabel} 내부`} />
+                <BuildingInteriorImage scene={enteringScene} buildingType={buildingType} alt={`${buildingName || nameFieldLabel} 내부`} />
               </div>
             )}
-            {/* 문 앞까지 걸어온 캐릭터가 축소·페이드되며 안으로
-                들어가는 연출('door' 단계에서만 보인다). */}
+            {/* 지시서(누리·두리 실제 걷기 및 건물 입장 구현): 캐릭터가
+                희미해지거나(opacity) 작아지면서(scale) 사라지는 연출은
+                "순간이동/페이드"로 느껴진다는 지적에 따라, 문 바로
+                앞(출입구 조금 아래)에서 실제 출입구 좌표까지 위치
+                이동(translate)으로 걸어 들어가게 바꿨다 — 이동 중에는
+                줄곧 완전히 불투명(opacity-100, scale-100)하고, 화면이
+                내부로 바뀌는 바로 그 순간에만 사라진다(여기서는 아예
+                DOM에서 빠진다). */}
             {enteringPhase !== 'interior' && (
               <div
                 aria-hidden
-                className={`absolute bottom-[10%] left-1/2 h-24 w-24 -translate-x-1/2 transition-all duration-700 sm:h-32 sm:w-32 ${
-                  enteringPhase === 'door' ? 'scale-50 opacity-0' : 'scale-100 opacity-100'
-                }`}
+                className="absolute h-16 w-16 -translate-x-1/2 ease-out sm:h-20 sm:w-20"
+                style={{
+                  left: `${walkTargetLeft}%`,
+                  top: `${enteringPhase === 'door' ? walkTargetTop : walkTargetTop + 7}%`,
+                  transitionProperty: 'top',
+                  transitionDuration: `${DOOR_ANIMATION_MS}ms`,
+                }}
               >
                 <img src={walkingSrc} alt="" className="h-full w-full object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.5)]" />
               </div>

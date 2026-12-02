@@ -41,6 +41,15 @@ export const BUILDING_TYPE_INTERIOR: Record<BuildingType, BuildingInterior> = {
   factory: { pc: factoryPc, mobile: factoryMobile },
   religious: { pc: religiousPc, mobile: religiousMobile },
   restaurant: { pc: restaurantPc, mobile: restaurantMobile },
+  // 지시서(건물 종류별 크기 차등 적용): 지하철 역무원실·사무공간
+  // 전용 내부 이미지는 아직 없다(신규 자산 필요 목록에 포함) — 존재
+  // 하지 않는 경로를 쓰거나 집 모양으로 대체하지 않기 위해, 역사
+  // 사무공간과 가장 비슷한 기존 회사·사무실 내부 이미지를 재사용한다.
+  transit: { pc: officePc, mobile: officeMobile },
+  // 지시서(공공기관 건물 유형 추가): 민원실·행정업무 사무실 전용
+  // 이미지는 아직 없다(신규 자산 필요 목록에 포함) — 회사·사무실
+  // 내부 이미지를 재사용한다(가정집·펜션 배경으로 연결되지 않도록).
+  public_institution: { pc: officePc, mobile: officeMobile },
   other: { pc: otherPc, mobile: otherMobile },
 }
 
@@ -82,11 +91,15 @@ export function sceneForCharacterBackground(params: {
   profession: ProfessionId | null
   customProfessionLabel: string | null
   buildingName: string | null
+  // 지시서(PR #161 긴급 보완): 직장·상호·기관명 — 등록돼 있으면
+  // 직업명보다 우선해서 카테고리를 추정한다(resolveJobBackgroundCategory
+  // 참고). 사용자가 명시적으로 고른 buildingType(위 분기)은 그대로 존중.
+  workplaceLabel?: string | null
 }): SceneTheme {
-  const { buildingType, profession, customProfessionLabel, buildingName } = params
+  const { buildingType, profession, customProfessionLabel, buildingName, workplaceLabel = null } = params
   if (buildingType && buildingType !== 'other') {
     return sceneForBuilding(buildingType)
   }
-  const category = resolveJobBackgroundCategory(profession, customProfessionLabel, buildingName)
+  const category = resolveJobBackgroundCategory(profession, customProfessionLabel, buildingName, workplaceLabel)
   return sceneForJobBackgroundCategory(category)
 }
