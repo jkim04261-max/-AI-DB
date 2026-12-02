@@ -1069,6 +1069,71 @@ test('a subway/station job ("지하철 환경미화원" at "신설동역") maps 
   await expect(bg).not.toHaveAttribute('srcset', /other-interior/)
 })
 
+// 지시서(PR #164 최종 승인 + 공공기관 건물 유형 추가): 한국전력공사
+// +전기기술자 — 공기업 전체 명칭(구체적인 키워드)이 공공기관
+// 카테고리로 분류되는지 확인한다. 전용 이미지가 아직 없어 회사·
+// 사무실 내부 이미지를 재사용한다(절대 집 모양이 아니어야 한다).
+test('a public-corporation workplace ("한국전력공사") maps to the public_institution category and reuses the office interior, never the house-shaped default', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, {
+    characters: [
+      {
+        ...NURI_SINGER,
+        profession: 'custom',
+        custom_profession_label: '전기기술자',
+        workplace_label: '한국전력공사',
+        building_built_at: '2026-11-24T00:00:00.000Z',
+        building_type: 'other',
+        building_name: '한국전력공사',
+        building_plot_id: 'plot-1',
+      },
+    ],
+  })
+
+  await page.goto('/grow')
+
+  const bg = page.getByTestId('illustrated-scene-background')
+  await expect(bg).toBeVisible()
+  await expect(bg).toHaveAttribute('srcset', /office-interior/)
+  await expect(bg).not.toHaveAttribute('srcset', /other-interior/)
+})
+
+// 지시서(공공기관 건물 유형 추가): "건설공사 현장"처럼 '공사'라는
+// 글자가 들어가도, 공공기관 전체 명칭(예: 한국전력공사)과 정확히
+// 일치하지 않으면 공공기관으로 분류되지 않는다 — 공장·작업장으로
+// 분류돼야 한다(지시서 예시표 "건설공사 현장 → 공장·작업장").
+test('"건설공사 현장" is not misclassified as a public institution just because it contains "공사" — it maps to the workshop/factory category', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, {
+    characters: [
+      {
+        ...NURI_SINGER,
+        profession: 'custom',
+        custom_profession_label: '건설근로자',
+        workplace_label: '건설공사 현장',
+        building_built_at: '2026-11-24T00:00:00.000Z',
+        building_type: 'other',
+        building_name: '건설공사 현장',
+        building_plot_id: 'plot-1',
+      },
+    ],
+  })
+
+  await page.goto('/grow')
+
+  const bg = page.getByTestId('illustrated-scene-background')
+  await expect(bg).toBeVisible()
+  await expect(bg).toHaveAttribute('srcset', /factory-interior/)
+})
+
 // PR #50 긴급 재작업: 기본(로비) 배경은 이제 제공받은 실제 일러스트라
 // 소품 자체가 없다(그림 안에 이미 다 그려져 있음) — 소품 클릭 인터랙션은
 // 전용 아트가 없는 마켓 구매 배경(사무실 등 CSS 기반 8곳)에서만

@@ -2074,9 +2074,22 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
 // 병원·약국 분리 + 종교시설 추가로 8종이 됐다. src/data/buildingTypes.ts
 // 의 BuildingType과 반드시 같은 값이어야 한다(이 파일의 기존 "행 타입은
 // 여기서 직접 리터럴로 적는다" 관례).
-// 지시서(건물 종류별 크기 차등 적용): 지하철역·철도역을 위한
-// 'transit' 추가.
-const BUILDING_TYPES = ['store', 'office', 'school', 'hospital', 'pharmacy', 'factory', 'religious', 'restaurant', 'transit', 'other'] as const
+// 지시서(건물 종류별 크기 차등 적용 + 공공기관 건물 유형 추가):
+// 지하철역·철도역을 위한 'transit', 주민센터·구청 등 공공기관을
+// 위한 'public_institution' 추가.
+const BUILDING_TYPES = [
+  'store',
+  'office',
+  'school',
+  'hospital',
+  'pharmacy',
+  'factory',
+  'religious',
+  'restaurant',
+  'transit',
+  'public_institution',
+  'other',
+] as const
 const MAX_BUILDING_NAME_LENGTH = 30
 const MAX_PLOT_ID_LENGTH = 40
 const MAX_REGION_ID_LENGTH = 20
@@ -2099,6 +2112,7 @@ const BUILDING_SIZE_TIER: Record<(typeof BUILDING_TYPES)[number], number> = {
   school: 3,
   hospital: 3,
   factory: 3,
+  public_institution: 3,
   transit: 4,
 }
 

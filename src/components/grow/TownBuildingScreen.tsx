@@ -17,6 +17,7 @@ import { fullBodyPortraitSrc } from '../../data/characterFullBody'
 import { walkingPortraitSrc } from '../../data/characterWalking'
 import { useImageFallback } from '../../hooks/useImageFallback'
 import { sceneForCharacterBackground } from '../../data/buildingInteriors'
+import { suggestedBuildingTypeFromKeywords } from '../../data/jobBackgroundCategories'
 import type { SceneTheme } from '../../data/growthScenes'
 import { DEFAULT_REGION_ID, TOWN_REGIONS, guessRegionIdFromAddress, plotSpanIds, townRegionById } from '../../data/townRegions'
 
@@ -197,10 +198,13 @@ export default function TownBuildingScreen({
   const nameDraftSource = workplaceLabel || professionLabel
   const nameFieldLabel = buildingType ? buildingNameFieldLabel(buildingType) : '건물 이름'
 
-  // 유형을 아직 고르지 않았으면 직업 기준 추천 유형을 1회 기본 선택.
+  // 유형을 아직 고르지 않았으면 추천 유형을 1회 기본 선택 — 직장·
+  // 상호·기관명이나 자유 입력 직업명에 구체적인 키워드(예: "한국전력
+  // 공사", "지하철")가 있으면 그걸 우선하고, 없으면 기존처럼 등록
+  // 직업 카테고리로 추천한다. 어느 쪽이든 사용자가 직접 바꿀 수 있다.
   useEffect(() => {
     if (buildingType !== null) return
-    setBuildingType(suggestedBuildingType(profession))
+    setBuildingType(suggestedBuildingTypeFromKeywords(customProfessionLabel, workplaceLabel) ?? suggestedBuildingType(profession))
     // eslint 규칙(react-hooks/exhaustive-deps)과 달리, 이 효과는 "최초
     // 1회만 추천값을 채운다"는 의도라 buildingType을 의존성에 넣지
     // 않는다(넣으면 사용자가 직접 바꾼 값을 다시 덮어쓰게 된다).

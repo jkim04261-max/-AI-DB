@@ -448,6 +448,63 @@ async function run() {
     }
   }
 
+  // --- 지시서(공공기관 건물 유형 추가): 'public_institution' 유형도
+  // 3칸짜리 큰 건물로 서버가 겹침을 검증한다. ---
+  {
+    mock.seedUser(23, { email: 'kim@test.com' })
+    const kimCookie = cookieHeaderFor(auth, 23, 0, 'kim@test.com')
+    const kimReq = (overrides = {}) => ({ headers: { cookie: kimCookie }, ...overrides })
+
+    await characterHandler(kimReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+    await characterHandler(kimReq({ method: 'POST', body: { companionType: 'duri' } }), mockRes())
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        kimReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: {
+            companionType: 'nuri',
+            address: '서울시',
+            buildingType: 'public_institution',
+            buildingName: '삼성동 주민센터',
+            plotId: 'plot-4',
+            regionId: 'seoul',
+          },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '누리가 공공기관(3칸, public_institution)을 plot-4에 건설하면 성공한다 (200)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        kimReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-4-3', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 409, '두리가 삼성동 주민센터가 차지한 칸(plot-4-3, 3번째 칸)에 건설을 시도하면 거부된다 (409)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        kimReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-4-4', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '삼성동 주민센터가 차지한 3칸(plot-4~plot-4-3) 바로 다음 칸(plot-4-4)은 겹치지 않으므로 건설할 수 있다 (200)')
+    }
+  }
+
   return t.summary()
 }
 

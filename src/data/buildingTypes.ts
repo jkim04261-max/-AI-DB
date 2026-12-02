@@ -21,6 +21,10 @@ import buildingCommonSrc from '../assets/grow/town/buildings/building-common.web
 // 이미지는 아직 없어(최종 보고서에 신규 자산 필요 목록으로 명시)
 // 기존 공통 건물 이미지(건물 외관)·회사 내부 이미지(건물 내부)를
 // 재사용한다 — 적어도 "집 모양"보다는 "역사 사무공간"에 가깝다.
+// 지시서(PR #164 최종 승인 + 공공기관 건물 유형 추가): 주민센터·
+// 구청·경찰서·공기업처럼 "공공기관" 전용 유형을 별도로 둔다 —
+// office(회사·사무실)와 구분해 실제 청사처럼 더 크게(3칸) 짓는다.
+// 지하철·철도역(transit)은 기존 그대로 분리 유지한다.
 export type BuildingType =
   | 'store'
   | 'office'
@@ -31,6 +35,7 @@ export type BuildingType =
   | 'religious'
   | 'restaurant'
   | 'transit'
+  | 'public_institution'
   | 'other'
 
 export const BUILDING_TYPES: BuildingType[] = [
@@ -43,6 +48,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   'religious',
   'restaurant',
   'transit',
+  'public_institution',
   'other',
 ]
 
@@ -55,7 +61,8 @@ export const BUILDING_TYPE_LABEL: Record<BuildingType, string> = {
   factory: '공장·작업장',
   religious: '종교시설',
   restaurant: '식당·음식점',
-  transit: '지하철역·철도역',
+  transit: '지하철·철도역',
+  public_institution: '공공기관',
   other: '기타 건물',
 }
 
@@ -68,7 +75,8 @@ export const BUILDING_TYPE_ICON: Record<BuildingType, string> = {
   factory: '🏭',
   religious: '⛪',
   restaurant: '🍽️',
-  transit: '🚇',
+  transit: '🚉',
+  public_institution: '🏛️',
   other: '🏠',
 }
 
@@ -88,6 +96,7 @@ export const BUILDING_SIZE_TIER: Record<BuildingType, number> = {
   school: 3,
   hospital: 3,
   factory: 3,
+  public_institution: 3,
   transit: 4,
 }
 
@@ -103,6 +112,7 @@ const BUILDING_NAME_FIELD_LABEL_BY_TYPE: Record<BuildingType, string> = {
   religious: '시설명',
   restaurant: '식당명',
   transit: '역 이름',
+  public_institution: '기관명',
   other: '건물 이름',
 }
 
@@ -131,6 +141,10 @@ export const BUILDING_TYPE_IMAGE: Record<BuildingType, string> = {
   // 자산 필요 목록(최종 보고서)에 포함. 지금은 "기타"(펜션 모양)
   // 대신 공통 건물 그래픽을 써서 최소한 집처럼 보이지 않게 한다.
   transit: buildingCommonSrc,
+  // 지시서(공공기관 건물 유형 추가): 전용 청사 외관은 아직 없다(신규
+  // 이미지 자산 필요 목록에 포함) — 회사·사무실과 같은 공통 건물
+  // 그래픽을 임시로 재사용한다(절대 '기타'의 펜션 모양이 아니다).
+  public_institution: buildingCommonSrc,
   other: buildingOtherSrc,
 }
 

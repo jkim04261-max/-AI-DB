@@ -39,6 +39,12 @@ export type JobBackgroundCategory =
   // 재사용한다(buildingInteriors.ts의 BUILDING_TYPE_INTERIOR.transit
   // 참고).
   | 'transit'
+  // 지시서(공공기관 건물 유형 추가): 주민센터·구청·경찰서·공기업 등
+  // — 기존 'office'(회사·사무실)와 건물 크기·유형을 구분해야 해서
+  // 별도 카테고리로 분리했다. 전용 이미지는 아직 없어 회사·사무실
+  // 내부 이미지를 재사용한다(buildingInteriors.ts의
+  // BUILDING_TYPE_INTERIOR.public_institution 참고).
+  | 'public_institution'
 
 export const JOB_BACKGROUND_CATEGORIES: JobBackgroundCategory[] = [
   'library',
@@ -54,6 +60,7 @@ export const JOB_BACKGROUND_CATEGORIES: JobBackgroundCategory[] = [
   'farm',
   'religious',
   'transit',
+  'public_institution',
 ]
 
 export const JOB_BACKGROUND_CATEGORY_LABEL: Record<JobBackgroundCategory, string> = {
@@ -70,6 +77,7 @@ export const JOB_BACKGROUND_CATEGORY_LABEL: Record<JobBackgroundCategory, string
   farm: '농장',
   religious: '종교시설',
   transit: '지하철역',
+  public_institution: '공공기관',
 }
 
 // 카테고리 → 실제 건물 내부 이미지(BuildingType)로 재사용. 이 표에
@@ -85,6 +93,7 @@ const CATEGORY_BUILDING_TYPE: Partial<Record<JobBackgroundCategory, BuildingType
   workshop: 'factory',
   religious: 'religious',
   transit: 'transit',
+  public_institution: 'public_institution',
 }
 
 // 건물 유형 9종에 없는 카테고리 전용 이미지(방송국·뷰티샵·농장) —
@@ -171,11 +180,45 @@ const KEYWORD_CATEGORY_RULES: { keywords: string[]; category: JobBackgroundCateg
   // 이름 자체(예: "신설동역")에도 걸리도록 '역'으로 끝나는 2글자
   // 이상 텍스트는 별도 처리 없이 '역사' 키워드로 충분히 커버된다.
   { keywords: ['지하철', '전철', '지하철역', '기차역', '철도', '역사', '역무원', '기관사'], category: 'transit' },
-  // 지시서(PR #161 긴급 보완 + 이번 지시서 "구의원 → 의회 사무실"):
-  // 주민센터·구청 등 행정·공공기관은 기존 회사·사무실 내부 이미지를
-  // 그대로 재사용(office) — 새 배경을 만들지 않는다. '공무원'이
-  // 포함돼 있으면 '복지공무원'도 자동으로 걸린다.
-  { keywords: ['주민센터', '행정복지센터', '구청', '시청', '군청', '공공기관', '관공서', '공무원', '구의원', '시의원', '국회의원', '의회'], category: 'office' },
+  // 지시서(공공기관 건물 유형 추가): 주민센터·구청·경찰서·공기업 등
+  // 공공기관은 회사·사무실(office)과 구분되는 별도 카테고리다 —
+  // 건물 크기(3칸)와 외관·아이콘이 다르다. 여기 적힌 공기업명은
+  // "한국전력공사"처럼 구체적인 전체 명칭만 넣는다 — 단순히 '공사'
+  // 라는 단어만으로는 걸리지 않게 해서, "건설공사 현장"(공장·작업장
+  // 카테고리로 가야 함) 같은 일반 공사 현장과 섞이지 않는다.
+  {
+    keywords: [
+      '주민센터',
+      '행정복지센터',
+      '동사무소',
+      '구청',
+      '시청',
+      '군청',
+      '도청',
+      '구의회',
+      '시의회',
+      '국회',
+      '경찰서',
+      '소방서',
+      '세무서',
+      '법원',
+      '한국전력공사',
+      '한국수자원공사',
+      '한국도로공사',
+      'LH',
+      'SH',
+      '국민건강보험공단',
+      '국민연금공단',
+      '공공기관',
+      '관공서',
+      '공무원',
+      '구의원',
+      '시의원',
+      '국회의원',
+      '의회',
+    ],
+    category: 'public_institution',
+  },
   { keywords: ['방송', '아나운서', '개그맨', '코미디언', 'MC', 'PD', '기자', '리포터', '유튜버', '크리에이터'], category: 'broadcast' },
   { keywords: ['미용', '헤어', '네일', '메이크업', '뷰티', '피부'], category: 'beauty' },
   { keywords: ['농장', '농업', '축산', '원예', '과수', '농부', '조경'], category: 'farm' },
@@ -185,7 +228,10 @@ const KEYWORD_CATEGORY_RULES: { keywords: string[]; category: JobBackgroundCateg
   { keywords: ['카페', '베이커리', '상점', '매장', '가게'], category: 'store' },
   { keywords: ['학교', '학원', '교육', '강사'], category: 'school' },
   { keywords: ['종교', '교회', '성당', '절', '사찰'], category: 'religious' },
-  { keywords: ['공장', '작업장', '제조', '생산'], category: 'workshop' },
+  // 지시서(공공기관 건물 유형 추가, 예시표 "건설공사 현장 → 공장·
+  // 작업장"): 공공기관 규칙이 먼저 검사되므로(위), '공사'가 들어간
+  // 공기업 전체 명칭과 섞이지 않는다.
+  { keywords: ['공장', '작업장', '제조', '생산', '건설', '공사현장', '현장'], category: 'workshop' },
   { keywords: ['도서관', '서점'], category: 'library' },
 ]
 
@@ -193,6 +239,24 @@ function categoryFromKeywords(text: string | null | undefined): JobBackgroundCat
   if (!text) return null
   const match = KEYWORD_CATEGORY_RULES.find((rule) => rule.keywords.some((keyword) => text.includes(keyword)))
   return match?.category ?? null
+}
+
+// 지시서(공공기관 건물 유형 추가 "6. 자동 분류 이후에도 사용자가
+// 직접 건물 유형을 변경할 수 있도록 유지"): 직장·상호·기관명이나
+// 자유 입력 직업명에 구체적인 키워드(예: "주민센터", "한국전력공사",
+// "지하철")가 있으면 그에 맞는 건물 유형을 1회 추천값으로 미리
+// 골라준다 — TownBuildingScreen의 "유형을 아직 안 골랐으면 1회
+// 추천"이 쓴다. 등록된 직업 카테고리 기반 추천(suggestedBuildingType)
+// 보다 더 구체적이라 우선한다. 일치하는 카테고리가 실제 BuildingType에
+// 대응되지 않으면(예: 방송국·뷰티샵·농장처럼 전용 BuildingType이 없는
+// 카테고리) null을 돌려줘 호출부가 기존 추천 로직으로 넘어가게 한다.
+export function suggestedBuildingTypeFromKeywords(
+  customProfessionLabel: string | null,
+  workplaceLabel: string | null,
+): BuildingType | null {
+  const category = categoryFromKeywords(workplaceLabel) ?? categoryFromKeywords(customProfessionLabel)
+  if (!category) return null
+  return CATEGORY_BUILDING_TYPE[category] ?? null
 }
 
 // 직업·근무지(건물명)·자유 입력 직업명을 종합해 배경 카테고리 하나를
