@@ -375,10 +375,13 @@ export function ensureCharacterTables() {
       await sql`
         ALTER TABLE characters ADD COLUMN IF NOT EXISTS workplace_label TEXT
       `
+      // 지시서(건물 종류별 크기 차등 적용): 지하철역·철도역을 위한
+      // 'transit' 유형 추가 — CHECK 제약을 매번 DROP 후 다시 추가하는
+      // 기존 방식 그대로, 허용값만 넓힌다(기존 행에는 영향 없음).
       await sql`ALTER TABLE characters DROP CONSTRAINT IF EXISTS characters_building_type_check`
       await sql`
         ALTER TABLE characters ADD CONSTRAINT characters_building_type_check
-        CHECK (building_type IS NULL OR building_type IN ('store', 'office', 'school', 'hospital', 'pharmacy', 'factory', 'religious', 'restaurant', 'other'))
+        CHECK (building_type IS NULL OR building_type IN ('store', 'office', 'school', 'hospital', 'pharmacy', 'factory', 'religious', 'restaurant', 'transit', 'other'))
       `
     })().catch((err) => {
       characterTablesReady = null
@@ -752,7 +755,7 @@ export interface CharacterRow {
   reset_at: string | null
   address: string | null
   building_built_at: string | null
-  building_type: 'store' | 'office' | 'school' | 'hospital' | 'pharmacy' | 'factory' | 'religious' | 'restaurant' | 'other' | null
+  building_type: 'store' | 'office' | 'school' | 'hospital' | 'pharmacy' | 'factory' | 'religious' | 'restaurant' | 'transit' | 'other' | null
   building_name: string | null
   building_plot_id: string | null
   building_region_id: string | null

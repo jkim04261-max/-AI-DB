@@ -2074,10 +2074,49 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
 // 병원·약국 분리 + 종교시설 추가로 8종이 됐다. src/data/buildingTypes.ts
 // 의 BuildingType과 반드시 같은 값이어야 한다(이 파일의 기존 "행 타입은
 // 여기서 직접 리터럴로 적는다" 관례).
-const BUILDING_TYPES = ['store', 'office', 'school', 'hospital', 'pharmacy', 'factory', 'religious', 'restaurant', 'other'] as const
+// 지시서(건물 종류별 크기 차등 적용): 지하철역·철도역을 위한
+// 'transit' 추가.
+const BUILDING_TYPES = ['store', 'office', 'school', 'hospital', 'pharmacy', 'factory', 'religious', 'restaurant', 'transit', 'other'] as const
 const MAX_BUILDING_NAME_LENGTH = 30
 const MAX_PLOT_ID_LENGTH = 40
 const MAX_REGION_ID_LENGTH = 20
+// 지시서(건물 종류별 크기 차등 적용): src/data/buildingTypes.ts의
+// BUILDING_SIZE_TIER와 반드시 같은 값이어야 한다(이 파일은 src/를
+// import하지 않는 기존 관례상 값을 그대로 복제). 서버는 이 값으로
+// "요청한 부지가 다른 캐릭터의 건물과 겹치는지"만 검증하고, 실제
+// 소형 부지 좌표·그룹 구조는 모른다 — 그래서 겹침 검사는 "같은
+// anchor plotId를 공유하는 경우"만 정확히 잡아내고, 서로 다른
+// anchor에서 시작한 건물끼리 칸이 겹치는 경우(그룹 안쪽 어딘가)는
+// 클라이언트의 부지 그룹 계산에 맡긴다(아래 handleCompleteBuilding
+// 주석 참고).
+const BUILDING_SIZE_TIER: Record<(typeof BUILDING_TYPES)[number], number> = {
+  store: 1,
+  restaurant: 1,
+  pharmacy: 1,
+  other: 1,
+  office: 2,
+  religious: 2,
+  school: 3,
+  hospital: 3,
+  factory: 3,
+  transit: 4,
+}
+
+// anchor plotId("plot-3" 또는 "plot-3-7")와 칸 수(span)로부터, 그
+// 건물이 차지하는 소형 부지 id 전부를 계산한다 — 그룹의 첫 번째
+// 칸(sub-index 0)은 접미사 없이 "plot-N" 그대로, 나머지는
+// "plot-N-M"(M=2..10) 형태라는 townRegions.ts의 고정 규칙에만
+// 의존하므로, 서버가 실제 좌표를 몰라도 칸 집합을 복원할 수 있다.
+function plotSpanIdsFromAnchor(anchorPlotId: string, span: number): string[] {
+  const match = /^(plot-\d+)-(\d+)$/.exec(anchorPlotId)
+  const groupId = match ? match[1] : anchorPlotId
+  const anchorIndex = match ? Number(match[2]) - 1 : 0
+  const ids: string[] = []
+  for (let i = anchorIndex; i < anchorIndex + span && i < 10; i++) {
+    ids.push(i === 0 ? groupId : `${groupId}-${i + 1}`)
+  }
+  return ids
+}
 
 // 지시서(프로필 주소 기반 2.5D 동네 건물 짓기 시스템 구현, 1단계 →
 // 2.5D 우리동네 지도 및 건물 건설·캐릭터 입장 기능 완성, 2단계): 위치
@@ -2138,23 +2177,32 @@ async function handleCompleteBuilding(req: VercelRequest, res: VercelResponse, u
       return
     }
 
-    // 지시서(가상 마을 건설 부지 확장): 같은 사용자의 누리·두리가 같은
-    // 소형 부지에 동시에 건설하지 않도록 서버에서도 검증한다 — 아직
-    // 이 캐릭터 자신의 건물이 없을 때(최초 건설 시도)만 검사한다.
-    // 이미 건물이 있으면(character.building_built_at) 아래 UPDATE가
-    // 어차피 COALESCE라 plotId를 바꾸지 않으므로 검사가 필요 없다.
+    // 지시서(가상 마을 건설 부지 확장 → 건물 종류별 크기 차등 적용):
+    // 같은 사용자의 누리·두리가 같은 소형 부지에 동시에 건설하지
+    // 않도록 서버에서도 검증한다 — 아직 이 캐릭터 자신의 건물이
+    // 없을 때(최초 건설 시도)만 검사한다. 이미 건물이 있으면
+    // (character.building_built_at) 아래 UPDATE가 어차피 COALESCE라
+    // plotId를 바꾸지 않으므로 검사가 필요 없다. 큰 건물(지하철역 등)은
+    // 소형 부지 여러 칸을 차지하므로, 정확히 같은 plotId가 아니어도
+    // 차지하는 칸이 겹치면 막아야 한다 — plotId 문자열 패턴
+    // ("plot-N" 또는 "plot-N-M")만으로 그룹·순서를 복원해 칸 집합을
+    // 계산한다(townRegions.ts의 SUBPLOT_OFFSETS와 같은 순서 규칙).
     // (지시서 8번과 달리, 캐릭터마다 독립된 1인용 마을이라 다른
     // 사용자의 건물과는 애초에 부지를 공유하지 않는다 — 회원 간
     // 마을 공유는 이번 작업 범위 밖이다.)
     if (!character.building_built_at && normalizedPlotId && normalizedRegionId) {
-      const conflict = await sql<{ id: number }>`
-        SELECT id FROM characters
+      const requestedSpan = plotSpanIdsFromAnchor(normalizedPlotId, normalizedBuildingType ? BUILDING_SIZE_TIER[normalizedBuildingType as (typeof BUILDING_TYPES)[number]] : 1)
+      const siblings = await sql<{ id: number; building_plot_id: string | null; building_type: string | null }>`
+        SELECT id, building_plot_id, building_type FROM characters
         WHERE user_id = ${userId} AND id != ${character.id}
-          AND building_plot_id = ${normalizedPlotId} AND building_region_id = ${normalizedRegionId}
-        LIMIT 1
+          AND building_region_id = ${normalizedRegionId} AND building_plot_id IS NOT NULL
       `
-      if (conflict.rows[0]) {
-        res.status(409).json({ error: '이미 다른 캐릭터가 건설한 부지예요. 다른 부지를 선택해주세요.' })
+      const conflict = siblings.rows.some((row) => {
+        const siblingSpan = plotSpanIdsFromAnchor(row.building_plot_id as string, BUILDING_SIZE_TIER[(row.building_type ?? 'other') as (typeof BUILDING_TYPES)[number]] ?? 1)
+        return siblingSpan.some((id) => requestedSpan.includes(id))
+      })
+      if (conflict) {
+        res.status(409).json({ error: '이미 다른 캐릭터가 건설한 부지와 겹쳐요. 다른 부지를 선택해주세요.' })
         return
       }
     }

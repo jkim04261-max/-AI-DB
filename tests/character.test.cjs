@@ -395,6 +395,59 @@ async function run() {
     }
   }
 
+  // --- 지시서(건물 종류별 크기 차등 적용): 지하철역처럼 소형 부지
+  // 여러 칸을 차지하는 건물은, 겹치는 칸이 정확히 같은 plotId가
+  // 아니어도 충돌로 처리돼야 한다. ---
+  {
+    mock.seedUser(22, { email: 'jin@test.com' })
+    const jinCookie = cookieHeaderFor(auth, 22, 0, 'jin@test.com')
+    const jinReq = (overrides = {}) => ({ headers: { cookie: jinCookie }, ...overrides })
+
+    await characterHandler(jinReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+    await characterHandler(jinReq({ method: 'POST', body: { companionType: 'duri' } }), mockRes())
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        jinReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'nuri', address: '서울시', buildingType: 'transit', buildingName: '신설동역', plotId: 'plot-2', regionId: 'seoul' },
+        }),
+        res,
+      )
+      // transit(지하철역)은 4칸을 차지한다 — plot-2(0번째)부터
+      // plot-2-2, plot-2-3, plot-2-4(1~3번째)까지.
+      t.assert(res.statusCode === 200, '누리가 지하철역(4칸, transit)을 plot-2에 건설하면 성공한다 (200)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        jinReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-2-3', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 409, '두리가 신설동역이 차지한 칸(plot-2-3, 지하철역의 3번째 칸)에 건설을 시도하면 거부된다 — plotId가 정확히 같지 않아도 겹치면 충돌 (409)')
+    }
+
+    {
+      const res = mockRes()
+      await characterHandler(
+        jinReq({
+          method: 'POST',
+          query: { action: 'complete-building' },
+          body: { companionType: 'duri', address: '서울시', buildingType: 'store', buildingName: '두리상점', plotId: 'plot-2-5', regionId: 'seoul' },
+        }),
+        res,
+      )
+      t.assert(res.statusCode === 200, '신설동역이 차지한 4칸(plot-2~plot-2-4) 바로 다음 칸(plot-2-5)은 겹치지 않으므로 건설할 수 있다 (200)')
+    }
+  }
+
   return t.summary()
 }
 

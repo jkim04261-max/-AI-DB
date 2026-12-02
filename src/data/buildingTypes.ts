@@ -13,6 +13,14 @@ import buildingCommonSrc from '../assets/grow/town/buildings/building-common.web
 // 한다(이 저장소의 기존 "행 타입은 여러 파일에 리터럴로 중복 적는다"
 // 관례). PR #156이 아직 main에 없어 운영에 이 값으로 저장된 캐릭터가
 // 없으므로, 값 집합을 바꿔도 마이그레이션 문제가 없다.
+// 지시서(건물 종류별 크기 차등 적용): "지하철 환경미화원"처럼 역사
+// 근무지를 가진 직업이 늘면서, 지하철역을 별도 유형으로 분류해 달라는
+// 요청 — 기존 9종 중 어디에도 맞지 않아 전부 'other'(기타 건물,
+// 외관이 펜션처럼 생긴 이미지)로 몰렸던 것이 "근무 배경이 가정집·
+// 숙박시설처럼 보인다"는 신고의 실제 원인이다. 전용 외관·내부
+// 이미지는 아직 없어(최종 보고서에 신규 자산 필요 목록으로 명시)
+// 기존 공통 건물 이미지(건물 외관)·회사 내부 이미지(건물 내부)를
+// 재사용한다 — 적어도 "집 모양"보다는 "역사 사무공간"에 가깝다.
 export type BuildingType =
   | 'store'
   | 'office'
@@ -22,6 +30,7 @@ export type BuildingType =
   | 'factory'
   | 'religious'
   | 'restaurant'
+  | 'transit'
   | 'other'
 
 export const BUILDING_TYPES: BuildingType[] = [
@@ -33,6 +42,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   'factory',
   'religious',
   'restaurant',
+  'transit',
   'other',
 ]
 
@@ -45,6 +55,7 @@ export const BUILDING_TYPE_LABEL: Record<BuildingType, string> = {
   factory: '공장·작업장',
   religious: '종교시설',
   restaurant: '식당·음식점',
+  transit: '지하철역·철도역',
   other: '기타 건물',
 }
 
@@ -57,7 +68,27 @@ export const BUILDING_TYPE_ICON: Record<BuildingType, string> = {
   factory: '🏭',
   religious: '⛪',
   restaurant: '🍽️',
+  transit: '🚇',
   other: '🏠',
+}
+
+// 지시서(건물 종류별 크기 차등 적용): 소형 부지 몇 칸을 차지하는지 —
+// 큰 시설일수록 인접한 소형 부지를 여러 칸 통합해서 짓는다. 현재
+// 대형 부지 1개가 소형 10칸이라, 한 그룹을 통째로 삼키지 않도록
+// 최댓값은 4칸(지하철역)으로 둔다 — 지시서가 제시한 "5~10칸"은 더
+// 세분화된 부지 구조(여러 대형 부지를 가로지르는 건설)가 필요해
+// 이번 작업 범위를 넘는다는 점을 최종 보고서에 명시한다.
+export const BUILDING_SIZE_TIER: Record<BuildingType, number> = {
+  store: 1,
+  restaurant: 1,
+  pharmacy: 1,
+  other: 1,
+  office: 2,
+  religious: 2,
+  school: 3,
+  hospital: 3,
+  factory: 3,
+  transit: 4,
 }
 
 // 건물 유형에 따라 입력란 명칭을 바꾼다(지시서 4번) — 이제 병원/약국이
@@ -71,6 +102,7 @@ const BUILDING_NAME_FIELD_LABEL_BY_TYPE: Record<BuildingType, string> = {
   factory: '공장명',
   religious: '시설명',
   restaurant: '식당명',
+  transit: '역 이름',
   other: '건물 이름',
 }
 
@@ -95,6 +127,10 @@ export const BUILDING_TYPE_IMAGE: Record<BuildingType, string> = {
   // 식당 전용 외부 그래픽은 아직 없다 — 공통 건물 그래픽으로 대체
   // (지시서: "전용 이미지가 없더라도 반드시 공통 건물이 표시되도록").
   restaurant: buildingCommonSrc,
+  // 지하철역 전용 외관(출입구·역사 형태)은 아직 없다 — 신규 이미지
+  // 자산 필요 목록(최종 보고서)에 포함. 지금은 "기타"(펜션 모양)
+  // 대신 공통 건물 그래픽을 써서 최소한 집처럼 보이지 않게 한다.
+  transit: buildingCommonSrc,
   other: buildingOtherSrc,
 }
 

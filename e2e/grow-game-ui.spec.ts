@@ -1034,6 +1034,41 @@ test('a custom profession ("복지공무원") whose workplace label ("삼성동 
   await expect(bg).toHaveAttribute('srcset', /office-interior/)
 })
 
+// 지시서(직업별 건물 크기·근무 현장 배경·캐릭터 걷기 및 입장 개선):
+// 신설동역+지하철 환경미화원 — 기존엔 'other' 건물 유형에 아무
+// 키워드도 안 걸리면 집 모양(other-interior)이 그대로 나왔다. 이제
+// '지하철' 키워드가 'transit' 카테고리로 분류되고, 전용 이미지가
+// 아직 없어 회사·사무실 내부 이미지를 재사용한다(절대 집 모양이
+// 아니어야 한다).
+test('a subway/station job ("지하철 환경미화원" at "신설동역") maps to the transit category and reuses the office interior, never the house-shaped default', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, {
+    characters: [
+      {
+        ...NURI_SINGER,
+        profession: 'custom',
+        custom_profession_label: '지하철 환경미화원',
+        workplace_label: '신설동역',
+        building_built_at: '2026-11-24T00:00:00.000Z',
+        building_type: 'other',
+        building_name: '신설동역',
+        building_plot_id: 'plot-1',
+      },
+    ],
+  })
+
+  await page.goto('/grow')
+
+  const bg = page.getByTestId('illustrated-scene-background')
+  await expect(bg).toBeVisible()
+  await expect(bg).toHaveAttribute('srcset', /office-interior/)
+  await expect(bg).not.toHaveAttribute('srcset', /other-interior/)
+})
+
 // PR #50 긴급 재작업: 기본(로비) 배경은 이제 제공받은 실제 일러스트라
 // 소품 자체가 없다(그림 안에 이미 다 그려져 있음) — 소품 클릭 인터랙션은
 // 전용 아트가 없는 마켓 구매 배경(사무실 등 CSS 기반 8곳)에서만

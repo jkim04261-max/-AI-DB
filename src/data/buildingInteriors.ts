@@ -41,6 +41,11 @@ export const BUILDING_TYPE_INTERIOR: Record<BuildingType, BuildingInterior> = {
   factory: { pc: factoryPc, mobile: factoryMobile },
   religious: { pc: religiousPc, mobile: religiousMobile },
   restaurant: { pc: restaurantPc, mobile: restaurantMobile },
+  // 지시서(건물 종류별 크기 차등 적용): 지하철 역무원실·사무공간
+  // 전용 내부 이미지는 아직 없다(신규 자산 필요 목록에 포함) — 존재
+  // 하지 않는 경로를 쓰거나 집 모양으로 대체하지 않기 위해, 역사
+  // 사무공간과 가장 비슷한 기존 회사·사무실 내부 이미지를 재사용한다.
+  transit: { pc: officePc, mobile: officeMobile },
   other: { pc: otherPc, mobile: otherMobile },
 }
 

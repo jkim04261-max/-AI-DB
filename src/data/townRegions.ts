@@ -241,6 +241,22 @@ export function townRegionById(regionId: string | null | undefined): TownRegion 
   return TOWN_REGIONS.find((r) => r.id === regionId) ?? null
 }
 
+// 지시서(건물 종류별 크기 차등 적용): 건물 유형에 따라 소형 부지를
+// span칸만큼 인접해서 차지한다 — anchor(사용자가 실제로 클릭한
+// 부지)부터, 같은 대형 부지 그룹 안에서 생성 순서대로 span개를
+// 가져온다(subdivideLargePlots가 SUBPLOT_OFFSETS 순서 그대로
+// flatMap하므로, 그룹 내 plots 배열 순서 = 생성 순서). 그룹 끝에
+// 도달하면 거기서 멈춘다(다른 그룹을 침범하지 않음 — 지시서 "건물
+// 확대 시 주변 도로 침범 방지"와 같은 취지).
+export function plotSpanIds(region: TownRegion, anchorPlotId: string, span: number): string[] {
+  const anchor = region.plots.find((p) => p.id === anchorPlotId)
+  if (!anchor) return [anchorPlotId]
+  const groupPlots = region.plots.filter((p) => p.largePlotGroup === anchor.largePlotGroup)
+  const anchorIndex = groupPlots.findIndex((p) => p.id === anchorPlotId)
+  if (anchorIndex < 0) return [anchorPlotId]
+  return groupPlots.slice(anchorIndex, anchorIndex + span).map((p) => p.id)
+}
+
 // 프로필의 자유 입력 "지역/주소" 문구에서 17개 지역 중 하나를
 // 최선으로 추정한다(완전 자동 연동용 구조화 필드가 아직 없으므로
 // best-effort 매칭) — 못 찾으면 null(화면이 지역 선택을 보여준다).

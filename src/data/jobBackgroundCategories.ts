@@ -33,6 +33,12 @@ export type JobBackgroundCategory =
   | 'workshop'
   | 'farm'
   | 'religious'
+  // 지시서(건물 종류별 크기 차등 적용): 지하철 환경미화원·철도
+  // 기관사 등 역사 근무지를 가진 직업 — 기존 13종(원래 12종 + 이번에
+  // 추가)에 전용 이미지가 아직 없어 회사·사무실 내부 이미지를
+  // 재사용한다(buildingInteriors.ts의 BUILDING_TYPE_INTERIOR.transit
+  // 참고).
+  | 'transit'
 
 export const JOB_BACKGROUND_CATEGORIES: JobBackgroundCategory[] = [
   'library',
@@ -47,6 +53,7 @@ export const JOB_BACKGROUND_CATEGORIES: JobBackgroundCategory[] = [
   'workshop',
   'farm',
   'religious',
+  'transit',
 ]
 
 export const JOB_BACKGROUND_CATEGORY_LABEL: Record<JobBackgroundCategory, string> = {
@@ -62,6 +69,7 @@ export const JOB_BACKGROUND_CATEGORY_LABEL: Record<JobBackgroundCategory, string
   workshop: '작업장',
   farm: '농장',
   religious: '종교시설',
+  transit: '지하철역',
 }
 
 // 카테고리 → 실제 건물 내부 이미지(BuildingType)로 재사용. 이 표에
@@ -76,6 +84,7 @@ const CATEGORY_BUILDING_TYPE: Partial<Record<JobBackgroundCategory, BuildingType
   school: 'school',
   workshop: 'factory',
   religious: 'religious',
+  transit: 'transit',
 }
 
 // 건물 유형 9종에 없는 카테고리 전용 이미지(방송국·뷰티샵·농장) —
@@ -156,11 +165,17 @@ const PROFESSION_BACKGROUND_CATEGORY: Record<Exclude<ProfessionId, 'custom'>, Jo
 // 포함해, 실제 자산이 있는 카테고리로 최대한 정확히 보내고, 안 맞으면
 // 기본값(도서관)으로 떨어진다.
 const KEYWORD_CATEGORY_RULES: { keywords: string[]; category: JobBackgroundCategory }[] = [
-  // 지시서(PR #161 긴급 보완): 주민센터·구청 등 행정·공공기관은 기존
-  // 회사·사무실 내부 이미지를 그대로 재사용(office) — 새 배경을
-  // 만들지 않는다. '공무원'이 포함돼 있으면 '복지공무원'도 자동으로
-  // 걸린다.
-  { keywords: ['주민센터', '행정복지센터', '구청', '시청', '군청', '공공기관', '관공서', '공무원'], category: 'office' },
+  // 지시서(건물 종류별 크기 차등 적용): "지하철 환경미화원", "철도
+  // 기관사"처럼 역사 근무지 — office/공공기관 규칙보다 먼저 검사해야
+  // 한다(지시서 "복합 직업 키워드에 대한 매핑 우선순위를 검증"). 역
+  // 이름 자체(예: "신설동역")에도 걸리도록 '역'으로 끝나는 2글자
+  // 이상 텍스트는 별도 처리 없이 '역사' 키워드로 충분히 커버된다.
+  { keywords: ['지하철', '전철', '지하철역', '기차역', '철도', '역사', '역무원', '기관사'], category: 'transit' },
+  // 지시서(PR #161 긴급 보완 + 이번 지시서 "구의원 → 의회 사무실"):
+  // 주민센터·구청 등 행정·공공기관은 기존 회사·사무실 내부 이미지를
+  // 그대로 재사용(office) — 새 배경을 만들지 않는다. '공무원'이
+  // 포함돼 있으면 '복지공무원'도 자동으로 걸린다.
+  { keywords: ['주민센터', '행정복지센터', '구청', '시청', '군청', '공공기관', '관공서', '공무원', '구의원', '시의원', '국회의원', '의회'], category: 'office' },
   { keywords: ['방송', '아나운서', '개그맨', '코미디언', 'MC', 'PD', '기자', '리포터', '유튜버', '크리에이터'], category: 'broadcast' },
   { keywords: ['미용', '헤어', '네일', '메이크업', '뷰티', '피부'], category: 'beauty' },
   { keywords: ['농장', '농업', '축산', '원예', '과수', '농부', '조경'], category: 'farm' },

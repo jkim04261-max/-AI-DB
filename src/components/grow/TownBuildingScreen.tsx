@@ -4,6 +4,7 @@ import type { AgeTier } from '../../data/characterAge'
 import type { ProfessionId } from '../../data/characterProfessions'
 import { PROFESSION_LABEL } from '../../data/characterProfessions'
 import {
+  BUILDING_SIZE_TIER,
   BUILDING_TYPES,
   BUILDING_TYPE_ICON,
   BUILDING_TYPE_IMAGE,
@@ -17,7 +18,7 @@ import { walkingPortraitSrc } from '../../data/characterWalking'
 import { useImageFallback } from '../../hooks/useImageFallback'
 import { sceneForCharacterBackground } from '../../data/buildingInteriors'
 import type { SceneTheme } from '../../data/growthScenes'
-import { DEFAULT_REGION_ID, TOWN_REGIONS, guessRegionIdFromAddress, townRegionById } from '../../data/townRegions'
+import { DEFAULT_REGION_ID, TOWN_REGIONS, guessRegionIdFromAddress, plotSpanIds, townRegionById } from '../../data/townRegions'
 
 const COMPANION_LABEL: Record<CompanionType, string> = { nuri: '누리', duri: '두리' }
 const DEFAULT_ADDRESS = '우리 동네'
@@ -69,11 +70,17 @@ function BuildingInteriorImage({ scene, buildingType, alt }: { scene: SceneTheme
 // 줄이고, 간판 글자는 더 짧게 잘라 보이되(onClick으로 선택하면
 // 전체 이름이 보이도록) 클릭 가능하게 한다(지시서 "건물 선택 시
 // 직장·상호·기관명 전체가 표시").
+// 지시서(건물 종류별 크기 차등 적용): 모든 건물을 같은 크기로
+// 그리지 않는다 — BUILDING_SIZE_TIER(차지하는 소형 부지 칸 수)에
+// 비례해 간판·건물 그림 자체를 키운다(기본 1칸 크기 대비 배율).
+const TIER_SCALE: Record<number, number> = { 1: 1, 2: 1.35, 3: 1.7, 4: 2.1 }
+
 function BuildingMarker({
   left,
   top,
   buildingType,
   buildingName,
+  tier = 1,
   dimmed,
   onSelect,
 }: {
@@ -81,15 +88,18 @@ function BuildingMarker({
   top: number
   buildingType: BuildingType
   buildingName: string
+  tier?: number
   dimmed?: boolean
   onSelect?: () => void
 }) {
   const Tag = onSelect ? 'button' : 'div'
+  const scale = TIER_SCALE[tier] ?? 1
   return (
     <Tag
       type={onSelect ? 'button' : undefined}
       data-testid="town-building-placed"
       data-plot-building-type={buildingType}
+      data-building-tier={tier}
       onClick={onSelect}
       title={buildingName}
       className={`absolute flex -translate-x-1/2 -translate-y-full flex-col items-center ${onSelect ? 'cursor-pointer' : 'pointer-events-none'} ${dimmed ? 'opacity-80' : ''}`}
@@ -97,14 +107,16 @@ function BuildingMarker({
     >
       <div
         data-testid="town-building-placed-sign"
-        className="mb-0.5 max-w-[3.5rem] truncate rounded-md border border-amber-300/70 bg-amber-100/95 px-1 py-0.5 text-[8px] font-extrabold text-amber-900 shadow sm:max-w-[4.5rem] sm:text-[10px]"
+        style={{ maxWidth: `${3.5 * scale}rem`, fontSize: `${8 * Math.min(scale, 1.5)}px` }}
+        className="mb-0.5 truncate rounded-md border border-amber-300/70 bg-amber-100/95 px-1 py-0.5 font-extrabold text-amber-900 shadow"
       >
         {buildingName}
       </div>
       <img
         src={BUILDING_TYPE_IMAGE[buildingType]}
         alt={`${buildingName} 건물`}
-        className="h-7 w-9 object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.45)] sm:h-9 sm:w-11"
+        style={{ width: `${2.25 * scale}rem`, height: `${1.75 * scale}rem` }}
+        className="object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.45)]"
       />
     </Tag>
   )
@@ -209,7 +221,28 @@ export default function TownBuildingScreen({
   )
 
   const selectedPlot = useMemo(() => viewedRegion.plots.find((p) => p.id === selectedPlotId) ?? null, [viewedRegion, selectedPlotId])
-  const canBuild = selectedPlot !== null && buildingType !== null && buildingName.trim().length > 0
+
+  // 지시서(건물 종류별 크기 차등 적용): 이 지역에서 이미 지어진 건물이
+  // 차지하는 칸 전부(앵커 1칸이 아니라 건물 유형별 크기만큼)를
+  // 모아, 빈 부지 목록에서 제외하고 중복 건설을 막는다.
+  const occupiedSpanIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const p of occupiedPlots) {
+      if ((p.regionId ?? DEFAULT_REGION_ID) !== viewedRegionId) continue
+      for (const id of plotSpanIds(viewedRegion, p.plotId, BUILDING_SIZE_TIER[p.buildingType])) ids.add(id)
+    }
+    return ids
+  }, [occupiedPlots, viewedRegion, viewedRegionId])
+
+  // 지금 고른 건물 유형이라면 선택한 부지부터 몇 칸을 차지할지 미리
+  // 계산해, 그중 하나라도 이미 다른 건물이 차지한 칸이면 건설을 막는다
+  // (서버도 같은 규칙으로 한 번 더 검증한다 — api/character.ts 참고).
+  const prospectiveSpanIds = useMemo(
+    () => (selectedPlot && buildingType ? plotSpanIds(viewedRegion, selectedPlot.id, BUILDING_SIZE_TIER[buildingType]) : []),
+    [selectedPlot, buildingType, viewedRegion],
+  )
+  const spanConflict = prospectiveSpanIds.some((id) => occupiedSpanIds.has(id))
+  const canBuild = selectedPlot !== null && buildingType !== null && buildingName.trim().length > 0 && !spanConflict
 
   // 지시서(PR #161 긴급 보완): "건설 완료 화면"도 AI 키우기 메인 화면과
   // 동일한 sceneForCharacterBackground() 결과를 쓴다(통일) — buildingName은
@@ -256,7 +289,11 @@ export default function TownBuildingScreen({
   // 않으므로, 완벽한 경로탐색은 아니지만 건물을 관통하지 않는다.
   const WALK_START_LEFT = 6
   const ROAD_TOP = 92
-  const WALK_DURATION_MS = 2400
+  // 지시서(누리·두리 실제 걷기 및 건물 입장 구현): "이동 시간은
+  // 거리별 약 5~10초를 권장" — 기존 2.4초는 너무 짧아 걷는 느낌이
+  // 거의 안 났다. 6초로 늘리고, 반복 이용자를 위해 건너뛰기 버튼은
+  // 그대로 둔다.
+  const WALK_DURATION_MS = 6000
   // 처음 한 프레임은 출발 지점에 transition 없이 그대로 멈춰 있다가
   // (CSS transition은 "값이 실제로 바뀔 때"만 재생되므로, 마운트
   // 직후 바로 목적지 값으로 렌더링하면 아예 애니메이션 없이 순간
@@ -438,6 +475,9 @@ export default function TownBuildingScreen({
                     // 다른 캐릭터가 이미 지은 부지는 빈 부지 핀 대신
                     // 실제 건물 그래픽을 보여주고, 클릭(재건설)을 막는다
                     // (지시서 "이미 건설된 부지에는 중복 건설되지 않도록").
+                    // 이 앵커(건물을 지을 때 고른 바로 그 부지)에서만
+                    // 마커를 그린다 — 나머지 차지한 칸은 occupiedSpanIds가
+                    // 아래에서 빈 부지 목록에서 걸러낸다.
                     if (occupied) {
                       return (
                         <BuildingMarker
@@ -446,6 +486,7 @@ export default function TownBuildingScreen({
                           top={plot.top}
                           buildingType={occupied.buildingType}
                           buildingName={occupied.buildingName}
+                          tier={BUILDING_SIZE_TIER[occupied.buildingType]}
                           onSelect={() => {
                             setSelectedPlotId(null)
                             setSelectedOccupiedName(occupied.buildingName)
@@ -453,7 +494,15 @@ export default function TownBuildingScreen({
                         />
                       )
                     }
+                    // 다른 건물이 차지한 칸(앵커가 아닌 나머지 칸)은 빈
+                    // 부지 버튼 자체를 렌더링하지 않는다 — 큰 건물이
+                    // 이웃 부지를 통합한 자리라는 뜻.
+                    if (occupiedSpanIds.has(plot.id)) return null
                     const isSelected = plot.id === selectedPlotId
+                    // 지금 고른 건물 유형이 이 부지에서 시작한다면 몇 칸을
+                    // 차지할지 미리 보여준다(선택 중인 칸은 전부 노란
+                    // 테두리로 강조).
+                    const isInProspectiveSpan = isSelected ? false : prospectiveSpanIds.includes(plot.id) && selectedPlot !== null
                     return (
                       <button
                         key={plot.id}
@@ -471,7 +520,13 @@ export default function TownBuildingScreen({
                         // h-12)로는 바로 옆 부지와 겹친다 — 부지 간격(±3%p)에
                         // 맞춰 더 작은 원으로 줄인다.
                         className={`absolute flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 shadow-[0_0_10px_rgba(0,0,0,0.5)] transition-transform hover:scale-125 sm:h-5 sm:w-5 ${
-                          isSelected ? 'border-yellow-300 bg-yellow-400/40' : 'border-emerald-200/50 bg-transparent'
+                          isSelected
+                            ? spanConflict
+                              ? 'border-rose-400 bg-rose-400/40'
+                              : 'border-yellow-300 bg-yellow-400/40'
+                            : isInProspectiveSpan
+                              ? 'border-yellow-200/80 bg-yellow-300/20'
+                              : 'border-emerald-200/50 bg-transparent'
                         }`}
                         style={{ left: `${plot.left}%`, top: `${plot.top}%` }}
                       />
@@ -523,6 +578,11 @@ export default function TownBuildingScreen({
                 {selectedOccupiedName && (
                   <p data-testid="town-building-occupied-name" className="pl-7 text-xs font-bold text-amber-200">
                     🏢 이미 지어진 건물: {selectedOccupiedName}
+                  </p>
+                )}
+                {spanConflict && (
+                  <p data-testid="town-building-span-conflict" className="pl-7 text-xs font-bold text-rose-300">
+                    ⚠️ 이 건물 크기만큼 자리가 부족해요. 다른 부지를 선택하거나 더 작은 건물 유형을 골라주세요.
                   </p>
                 )}
               </div>
@@ -642,13 +702,20 @@ export default function TownBuildingScreen({
                 top={viewedRegion.plots.find((p) => p.id === plot.plotId)?.top ?? 0}
                 buildingType={plot.buildingType}
                 buildingName={plot.buildingName}
+                tier={BUILDING_SIZE_TIER[plot.buildingType]}
                 dimmed
               />
             ))}
             {/* 목적지 건물 — 방금 지은 건물 그래픽+상호명 간판을 부지
                 자리에 실제로 그려 넣는다(긴급 수정 지시서 1·2번: 완성
                 문구만 표시하지 말고 지도 위에 실제 건물을 배치). */}
-            <BuildingMarker left={walkTargetLeft} top={walkTargetTop} buildingType={buildingType} buildingName={buildingName || nameFieldLabel} />
+            <BuildingMarker
+              left={walkTargetLeft}
+              top={walkTargetTop}
+              buildingType={buildingType}
+              buildingName={buildingName || nameFieldLabel}
+              tier={BUILDING_SIZE_TIER[buildingType]}
+            />
 
             {/* 지시서(누리·두리 걷기 애니메이션 구현): 대각선 직선이
                 아니라 2단계로 걷는다 — ①도로(ROAD_TOP)를 따라 좌우로
@@ -732,7 +799,13 @@ export default function TownBuildingScreen({
               }`}
             />
             {enteringPhase !== 'interior' && (
-              <BuildingMarker left={walkTargetLeft} top={walkTargetTop} buildingType={buildingType} buildingName={buildingName || nameFieldLabel} />
+              <BuildingMarker
+                left={walkTargetLeft}
+                top={walkTargetTop}
+                buildingType={buildingType}
+                buildingName={buildingName || nameFieldLabel}
+                tier={BUILDING_SIZE_TIER[buildingType]}
+              />
             )}
             {/* 내부 이미지는 문 애니메이션이 시작되는 시점(= 실제 표시
                 직전)에야 마운트한다 — 'exterior' 단계에서는 아예 DOM에
@@ -746,14 +819,24 @@ export default function TownBuildingScreen({
                 <BuildingInteriorImage scene={enteringScene} buildingType={buildingType} alt={`${buildingName || nameFieldLabel} 내부`} />
               </div>
             )}
-            {/* 문 앞까지 걸어온 캐릭터가 축소·페이드되며 안으로
-                들어가는 연출('door' 단계에서만 보인다). */}
+            {/* 지시서(누리·두리 실제 걷기 및 건물 입장 구현): 캐릭터가
+                희미해지거나(opacity) 작아지면서(scale) 사라지는 연출은
+                "순간이동/페이드"로 느껴진다는 지적에 따라, 문 바로
+                앞(출입구 조금 아래)에서 실제 출입구 좌표까지 위치
+                이동(translate)으로 걸어 들어가게 바꿨다 — 이동 중에는
+                줄곧 완전히 불투명(opacity-100, scale-100)하고, 화면이
+                내부로 바뀌는 바로 그 순간에만 사라진다(여기서는 아예
+                DOM에서 빠진다). */}
             {enteringPhase !== 'interior' && (
               <div
                 aria-hidden
-                className={`absolute bottom-[10%] left-1/2 h-24 w-24 -translate-x-1/2 transition-all duration-700 sm:h-32 sm:w-32 ${
-                  enteringPhase === 'door' ? 'scale-50 opacity-0' : 'scale-100 opacity-100'
-                }`}
+                className="absolute h-16 w-16 -translate-x-1/2 ease-out sm:h-20 sm:w-20"
+                style={{
+                  left: `${walkTargetLeft}%`,
+                  top: `${enteringPhase === 'door' ? walkTargetTop : walkTargetTop + 7}%`,
+                  transitionProperty: 'top',
+                  transitionDuration: `${DOOR_ANIMATION_MS}ms`,
+                }}
               >
                 <img src={walkingSrc} alt="" className="h-full w-full object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.5)]" />
               </div>

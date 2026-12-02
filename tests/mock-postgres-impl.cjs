@@ -481,15 +481,19 @@ function sql(strings, ...values) {
   }
 
   // --- api/character.ts: handleCompleteBuilding's same-user sibling-plot
-  // conflict check (지시서 가상 마을 건설 부지 확장) — binds
-  // [userId, characterId, plotId, regionId]. Checked before any other
-  // 'FROM characters' matcher since this one is also a plain SELECT. ---
-  if (has(text, 'SELECT id FROM characters', 'id != ', 'building_plot_id =')) {
-    const [userId, characterId, plotId, regionId] = values
-    const conflict = state.characters.find(
-      (c) => c.user_id === userId && c.id !== characterId && c.building_plot_id === plotId && c.building_region_id === regionId,
+  // conflict check (지시서 가상 마을 건설 부지 확장 → 건물 종류별 크기
+  // 차등 적용) — binds [userId, characterId, regionId]. Checked before
+  // any other 'FROM characters' matcher since this one is also a plain
+  // SELECT. BUILDING_SIZE_TIER와 plotSpanIdsFromAnchor는
+  // api/character.ts와 반드시 같은 값·규칙이어야 한다. ---
+  if (has(text, 'SELECT id, building_plot_id, building_type FROM characters')) {
+    const [userId, characterId, regionId] = values
+    const rows = state.characters.filter(
+      (c) => c.user_id === userId && c.id !== characterId && c.building_region_id === regionId && c.building_plot_id != null,
     )
-    return Promise.resolve({ rows: conflict ? [{ id: conflict.id }] : [] })
+    return Promise.resolve({
+      rows: rows.map((c) => ({ id: c.id, building_plot_id: c.building_plot_id, building_type: c.building_type })),
+    })
   }
 
   // --- api/character.ts: handleCompleteBuilding — checked before the

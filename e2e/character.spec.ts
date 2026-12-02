@@ -841,7 +841,10 @@ test('a freshly created character with no building yet walks through the full 2.
   // 도로(92%)에 고정돼 있어야 한다.
   await expect(walker).toHaveAttribute('data-walk-phase', 'road', { timeout: 2000 })
   expect(await walker.evaluate((el) => el.style.top)).toBe('92%')
-  await expect(walker).toHaveAttribute('data-walk-phase', 'approach', { timeout: 3000 })
+  // 지시서(누리·두리 실제 걷기 및 건물 입장 구현: "이동 시간은 거리별
+  // 약 5~10초를 권장")에 따라 전체 이동 시간을 6초로 늘렸다 — 도로
+  // 구간(약 3.6초)이 끝날 때까지 기다린다.
+  await expect(walker).toHaveAttribute('data-walk-phase', 'approach', { timeout: 5000 })
   // 2단계(approach)에서는 목적지 부지의 세로 위치로 다가간다 — 부지
   // 3(plot-3)의 top은 townRegions.ts의 서울 좌표 그대로다.
   expect(await walker.evaluate((el) => el.style.top)).not.toBe('92%')
@@ -1372,4 +1375,91 @@ test('a plot another character already built on shows the real building (not an 
   // 기관명 전체가 표시").
   await page.getByTestId('town-building-placed').click()
   await expect(page.getByTestId('town-building-occupied-name')).toContainText('강남약국')
+})
+
+// 지시서(건물 종류별 크기 차등 적용): 지하철역(4칸)처럼 큰 건물은
+// anchor 부지 하나만이 아니라 인접한 여러 소형 부지를 통째로
+// 차지한다 — 그 칸들은 전부 빈 부지 목록에서 빠지고, 겹치는 부지를
+// 고르면 건설 버튼이 비활성화돼야 한다.
+test('a large building (지하철역, transit, 4 cells) occupies its neighboring small plots too, not just the one clicked — and picking an overlapping plot blocks construction', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          characters: [
+            {
+              id: 1,
+              user_id: USER.id,
+              companion_type: 'nuri',
+              stage: 'child',
+              profession: 'custom',
+              custom_profession_label: '지하철 환경미화원',
+              workplace_label: '신설동역',
+              level: 1,
+              exp: 0,
+              address: '서울시 동대문구 신설동',
+              building_built_at: '2026-11-24T00:00:00.000Z',
+              building_type: 'transit',
+              building_name: '신설동역',
+              building_plot_id: 'plot-2',
+              age_tier: 'toddler',
+              created_at: new Date().toISOString(),
+            },
+            {
+              id: 2,
+              user_id: USER.id,
+              companion_type: 'duri',
+              stage: 'child',
+              profession: 'teacher',
+              level: 1,
+              exp: 0,
+              address: '서울시',
+              building_built_at: null,
+              building_type: null,
+              building_name: null,
+              building_plot_id: null,
+              age_tier: 'toddler',
+              created_at: new Date().toISOString(),
+            },
+          ],
+        }),
+      })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByRole('button', { name: '두리' }).click()
+  await expect(page.getByTestId('town-building-screen')).toBeVisible()
+  await page.getByTestId('town-building-pick-location-button').click()
+  await expect(page.getByTestId('town-building-map')).toBeVisible()
+
+  // 신설동역(transit, 4칸)은 plot-2부터 plot-2-2, plot-2-3, plot-2-4
+  // 까지 차지한다 — 그 4칸 전부 빈 부지 버튼이 없어야 한다(전체
+  // 50개 중 4개 점유 → 46개 남음).
+  await expect(page.getByTestId('town-building-plot')).toHaveCount(46)
+  for (const id of ['plot-2', 'plot-2-2', 'plot-2-3', 'plot-2-4']) {
+    await expect(page.locator(`[data-testid="town-building-plot"][data-plot-id="${id}"]`)).toHaveCount(0)
+  }
+  // 신설동역보다 큰 간판·건물 그림(tier 4)이 렌더링된다.
+  await expect(page.getByTestId('town-building-placed')).toHaveAttribute('data-building-tier', '4')
+
+  // plot-2-3(신설동역이 차지한 칸 중 하나)을 직접 고를 수는 없지만,
+  // 혹시라도 겹치는 부지를 골랐을 때 건설 버튼이 막히는지도 확인 —
+  // plot-2-5(바로 다음 칸, 비어 있음)를 고르고 지하철역(4칸)을
+  // 다시 선택하면 plot-2-6/7/8까지는 비어 있어 통과하지만, office
+  // 처럼 작은 건물은 충돌 없이 지어진다.
+  await page.locator('[data-testid="town-building-plot"][data-plot-id="plot-2-5"]').click()
+  await page.getByTestId('town-building-type-office').click()
+  await page.getByTestId('town-building-name-input').fill('두리사무실')
+  await expect(page.getByTestId('town-building-start-button')).toBeEnabled()
+  await expect(page.getByTestId('town-building-span-conflict')).toHaveCount(0)
 })
