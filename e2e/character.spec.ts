@@ -239,6 +239,63 @@ test('the opening profile screen has no gender field — removed after it repeat
   expect(postBody).toMatchObject({ companionType: 'nuri' })
 })
 
+// 지시서(PR #161 긴급 보완: 프로필 직장·상호·기관명 추가): 직업과
+// 별도로 직장·상호·기관명을 입력받고, PATCH 요청에 workplaceLabel이
+// 함께 실리는지 확인한다. "삼성동 주민센터" + "복지공무원" 조합이
+// 지시서의 테스트 예시다.
+test('the opening profile screen has a separate workplace/organization name field that is saved alongside (not merged into) the profession', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let patchBody: Record<string, unknown> | null = null
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ characters: [] }) })
+      return true
+    }
+    if (method === 'POST' && !action) {
+      const body = route.request().postDataJSON() as { companionType: string }
+      const created = { id: 1, user_id: USER.id, companion_type: body.companionType, stage: 'child', profession: null, level: 1, exp: 0, created_at: new Date().toISOString() }
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ character: created }) })
+      return true
+    }
+    if (method === 'PATCH') {
+      patchBody = route.request().postDataJSON()
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          character: {
+            id: 1,
+            user_id: USER.id,
+            companion_type: 'nuri',
+            stage: 'child',
+            profession: 'custom',
+            custom_profession_label: '복지공무원',
+            workplace_label: '삼성동 주민센터',
+            level: 1,
+            exp: 0,
+            created_at: new Date().toISOString(),
+          },
+        }),
+      })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByTestId('character-create-nuri').click()
+  await page.getByTestId('opening-profile-profession-input').fill('복지공무원')
+  await page.getByTestId('opening-profile-workplace-input').fill('삼성동 주민센터')
+  await page.getByTestId('opening-profile-start-button').click()
+
+  await expect(page.getByTestId('profession-badge')).toHaveText('복지공무원')
+  expect(patchBody).toMatchObject({ companionType: 'nuri', profession: 'custom', customProfessionLabel: '복지공무원', workplaceLabel: '삼성동 주민센터' })
+})
+
 // 지시서(캐릭터 인사말 말풍선, 2026-11-13 문구 정정): 프로필 생성 직후
 // 0.5초 뒤 페이드인되는 인사말 — 입력한 이름이 그대로 들어가는지, 기존
 // showBubble의 기본 지속시간(3.2초)이 아니라 이 인사말만의 더 긴
@@ -1090,6 +1147,102 @@ test('building a 식당 (restaurant, the newly added 9th building type) shows th
   await expect.poll(() => completeBuildingBody).toBeTruthy()
   expect(completeBuildingBody?.buildingType).toBe('restaurant')
   expect(completeBuildingBody?.buildingName).toBe('자양청년치킨')
+})
+
+// 지시서(PR #161 긴급 보완): 건물 이름 초안은 직장·상호·기관명을
+// 직업명보다 우선한다 — "삼성동 주민센터 복지공무원"처럼 직업명까지
+// 붙여 보여주던 오류를 고친다("삼성동 주민센터"만 자동으로 채워져야
+// 한다). 사용자가 직접 고치면(nameTouched) 그 이후엔 자동 채움이
+// 멈춘다는 기존 동작도 함께 확인한다.
+test('the building-name draft defaults to the workplace label ("삼성동 주민센터"), not "<workplace> <profession>", when both are set', async ({
+  page,
+}) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let completeBuildingBody: Record<string, unknown> | null = null
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          characters: [
+            {
+              id: 1,
+              user_id: USER.id,
+              companion_type: 'nuri',
+              stage: 'child',
+              profession: 'custom',
+              custom_profession_label: '복지공무원',
+              workplace_label: '삼성동 주민센터',
+              level: 1,
+              exp: 0,
+              address: '서울특별시 관악구 삼성동',
+              building_built_at: null,
+              building_type: null,
+              building_name: null,
+              building_plot_id: null,
+              age_tier: 'toddler',
+              created_at: new Date().toISOString(),
+            },
+          ],
+        }),
+      })
+      return true
+    }
+    if (method === 'POST' && action === 'complete-building') {
+      completeBuildingBody = route.request().postDataJSON() as Record<string, unknown>
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          character: {
+            id: 1,
+            user_id: USER.id,
+            companion_type: 'nuri',
+            stage: 'child',
+            profession: 'custom',
+            custom_profession_label: '복지공무원',
+            workplace_label: '삼성동 주민센터',
+            level: 1,
+            exp: 0,
+            address: completeBuildingBody.address,
+            building_built_at: new Date().toISOString(),
+            building_type: completeBuildingBody.buildingType,
+            building_name: completeBuildingBody.buildingName,
+            building_plot_id: completeBuildingBody.plotId,
+            age_tier: 'toddler',
+            created_at: new Date().toISOString(),
+          },
+        }),
+      })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByTestId('town-building-pick-location-button').click()
+  await page.getByTestId('town-building-plot').first().click()
+
+  // 직업("복지공무원")만으론 추천 유형이 없어 "기타 건물"이 기본
+  // 선택되지만, 이름 입력란은 직장명("삼성동 주민센터")으로 채워진다 —
+  // 직업명을 붙인 "삼성동 주민센터 복지공무원"이 아니다.
+  await expect(page.getByTestId('town-building-name-input')).toHaveValue('삼성동 주민센터')
+
+  await page.getByTestId('town-building-start-button').click()
+  await expect(page.getByTestId('town-building-walking-character')).toBeVisible({ timeout: 5000 })
+  await page.getByTestId('town-building-skip-walk-button').click()
+  await expect(page.getByTestId('town-building-complete-message')).toBeVisible({ timeout: 5000 })
+  await expect(page.getByTestId('town-building-complete-message')).toContainText('삼성동 주민센터')
+  // "기타 건물"이라도 직장명이 공공기관 키워드와 맞아떨어지면
+  // 회사·사무실 내부 이미지를 재사용한다(집 모양 기본값이 아님).
+  await expect(page.getByTestId('town-building-interior-image')).toHaveAttribute('srcset', /office-interior/, { timeout: 5000 })
+  await page.getByTestId('town-building-complete-button').click()
+
+  await expect.poll(() => completeBuildingBody).toBeTruthy()
+  expect(completeBuildingBody?.buildingName).toBe('삼성동 주민센터')
 })
 
 // 지시서 8번: 이미 건물을 완성한 사용자는 매번 건물 짓기를 반복하지

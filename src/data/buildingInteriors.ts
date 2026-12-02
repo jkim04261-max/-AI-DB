@@ -82,11 +82,15 @@ export function sceneForCharacterBackground(params: {
   profession: ProfessionId | null
   customProfessionLabel: string | null
   buildingName: string | null
+  // 지시서(PR #161 긴급 보완): 직장·상호·기관명 — 등록돼 있으면
+  // 직업명보다 우선해서 카테고리를 추정한다(resolveJobBackgroundCategory
+  // 참고). 사용자가 명시적으로 고른 buildingType(위 분기)은 그대로 존중.
+  workplaceLabel?: string | null
 }): SceneTheme {
-  const { buildingType, profession, customProfessionLabel, buildingName } = params
+  const { buildingType, profession, customProfessionLabel, buildingName, workplaceLabel = null } = params
   if (buildingType && buildingType !== 'other') {
     return sceneForBuilding(buildingType)
   }
-  const category = resolveJobBackgroundCategory(profession, customProfessionLabel, buildingName)
+  const category = resolveJobBackgroundCategory(profession, customProfessionLabel, buildingName, workplaceLabel)
   return sceneForJobBackgroundCategory(category)
 }

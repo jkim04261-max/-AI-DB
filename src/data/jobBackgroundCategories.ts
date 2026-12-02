@@ -156,6 +156,11 @@ const PROFESSION_BACKGROUND_CATEGORY: Record<Exclude<ProfessionId, 'custom'>, Jo
 // 포함해, 실제 자산이 있는 카테고리로 최대한 정확히 보내고, 안 맞으면
 // 기본값(도서관)으로 떨어진다.
 const KEYWORD_CATEGORY_RULES: { keywords: string[]; category: JobBackgroundCategory }[] = [
+  // 지시서(PR #161 긴급 보완): 주민센터·구청 등 행정·공공기관은 기존
+  // 회사·사무실 내부 이미지를 그대로 재사용(office) — 새 배경을
+  // 만들지 않는다. '공무원'이 포함돼 있으면 '복지공무원'도 자동으로
+  // 걸린다.
+  { keywords: ['주민센터', '행정복지센터', '구청', '시청', '군청', '공공기관', '관공서', '공무원'], category: 'office' },
   { keywords: ['방송', '아나운서', '개그맨', '코미디언', 'MC', 'PD', '기자', '리포터', '유튜버', '크리에이터'], category: 'broadcast' },
   { keywords: ['미용', '헤어', '네일', '메이크업', '뷰티', '피부'], category: 'beauty' },
   { keywords: ['농장', '농업', '축산', '원예', '과수', '농부', '조경'], category: 'farm' },
@@ -184,7 +189,14 @@ export function resolveJobBackgroundCategory(
   profession: ProfessionId | null,
   customProfessionLabel: string | null,
   buildingName: string | null,
+  // 지시서(PR #161 긴급 보완): 직장·상호·기관명이 등록돼 있으면
+  // 건물명보다도 먼저 확인한다 — "삼성동 주민센터"처럼 실제 일터
+  // 이름이 가장 구체적인 단서다.
+  workplaceLabel: string | null = null,
 ): JobBackgroundCategory {
+  const fromWorkplaceLabel = categoryFromKeywords(workplaceLabel)
+  if (fromWorkplaceLabel) return fromWorkplaceLabel
+
   const fromBuildingName = categoryFromKeywords(buildingName)
   if (fromBuildingName) return fromBuildingName
 

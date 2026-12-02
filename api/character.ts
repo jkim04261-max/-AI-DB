@@ -91,6 +91,9 @@ const PROFESSIONS = new Set([
   'massage-therapist', 'custom',
 ])
 const CUSTOM_PROFESSION_MAX_LENGTH = 30
+// 지시서(프로필 직장·상호·기관명 추가): 직업과 별도로 저장하는
+// 선택 입력 필드 — 길이 제한만 두고 내용은 자유 텍스트다.
+const WORKPLACE_LABEL_MAX_LENGTH = 40
 // PR #65: 지식 카드 10종 분류 — api/_lib/db.ts의 KnowledgeCategory와
 // 반드시 같은 값이어야 한다.
 const KNOWLEDGE_CATEGORIES = new Set([
@@ -358,7 +361,7 @@ async function findOwnCharacter(userId: number, companionType: unknown): Promise
   if (typeof companionType !== 'string' || !COMPANION_TYPES.has(companionType)) return null
 
   const result = await sql<CharacterRow>`
-    SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
+    SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     FROM characters
     WHERE user_id = ${userId} AND companion_type = ${companionType}
   `
@@ -378,7 +381,7 @@ async function handleGet(res: VercelResponse, userId: number) {
     await ensureCharacterTables()
 
     const result = await sql<CharacterRow>`
-      SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
+      SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
       FROM characters
       WHERE user_id = ${userId}
       ORDER BY created_at ASC
@@ -490,7 +493,7 @@ async function handlePost(req: VercelRequest, res: VercelResponse, userId: numbe
       INSERT INTO characters (user_id, companion_type, stage)
       VALUES (${userId}, ${companionType}, 'child')
       ON CONFLICT (user_id, companion_type) DO NOTHING
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     `
     const character = inserted.rows[0]
     if (!character) {
@@ -513,10 +516,11 @@ async function handlePost(req: VercelRequest, res: VercelResponse, userId: numbe
 // pattern handlePost's insert and api/conversations/[id].ts's delete use —
 // a request naming another user's character simply matches no row.
 async function handlePatch(req: VercelRequest, res: VercelResponse, userId: number) {
-  const { companionType, profession, customProfessionLabel } = (req.body ?? {}) as {
+  const { companionType, profession, customProfessionLabel, workplaceLabel } = (req.body ?? {}) as {
     companionType?: unknown
     profession?: unknown
     customProfessionLabel?: unknown
+    workplaceLabel?: unknown
   }
   if (typeof companionType !== 'string' || !COMPANION_TYPES.has(companionType)) {
     res.status(400).json({ error: '누리 또는 두리 중 하나를 선택해주세요.' })
@@ -524,6 +528,10 @@ async function handlePatch(req: VercelRequest, res: VercelResponse, userId: numb
   }
   if (typeof profession !== 'string' || !PROFESSIONS.has(profession)) {
     res.status(400).json({ error: '직업을 선택해주세요.' })
+    return
+  }
+  if (workplaceLabel !== undefined && (typeof workplaceLabel !== 'string' || workplaceLabel.trim().length > WORKPLACE_LABEL_MAX_LENGTH)) {
+    res.status(400).json({ error: `직장·상호·기관명을 ${WORKPLACE_LABEL_MAX_LENGTH}자 이내로 입력해주세요.` })
     return
   }
 
@@ -539,15 +547,21 @@ async function handlePatch(req: VercelRequest, res: VercelResponse, userId: numb
     }
     normalizedCustomLabel = customProfessionLabel.trim()
   }
+  // 지시서(프로필 직장·상호·기관명 추가): 직업과 별도로 관리되는
+  // 필드라, 이 PATCH(직업 변경)를 다시 호출해도 비워 보내면(=호출부가
+  // 아예 안 보내면) 기존에 저장된 직장명을 지우지 않는다(건물명/
+  // 주소와 같은 "처음 쓴 값 유지" 원칙 — COALESCE).
+  const normalizedWorkplace = typeof workplaceLabel === 'string' ? workplaceLabel.trim().slice(0, WORKPLACE_LABEL_MAX_LENGTH) : undefined
 
   try {
     await ensureCharacterTables()
 
     const updated = await sql<CharacterRow>`
       UPDATE characters
-      SET profession = ${profession}, custom_profession_label = ${normalizedCustomLabel}
+      SET profession = ${profession}, custom_profession_label = ${normalizedCustomLabel},
+          workplace_label = COALESCE(${normalizedWorkplace || null}, workplace_label)
       WHERE user_id = ${userId} AND companion_type = ${companionType}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     `
     const character = updated.rows[0]
     if (!character) {
@@ -2042,7 +2056,7 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
       SET level = 1, exp = 0, focus_percent = 90, mission_unlocked_tier = NULL,
           final_exam_attempts = 0, final_exam_passed = false, reset_at = NOW()
       WHERE id = ${character.id} AND user_id = ${userId}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     `
     const row = updated.rows[0]
 
@@ -2154,7 +2168,7 @@ async function handleCompleteBuilding(req: VercelRequest, res: VercelResponse, u
           building_plot_id = COALESCE(building_plot_id, ${normalizedPlotId ?? null}),
           building_region_id = COALESCE(building_region_id, ${normalizedRegionId ?? null})
       WHERE id = ${character.id} AND user_id = ${userId}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     `
     const row = updated.rows[0]
     if (!row) {
