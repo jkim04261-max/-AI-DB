@@ -956,14 +956,14 @@ test('changing the viewed region shows that region\'s own map/plots and records 
   await plots.first().click()
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 1')
 
-  // 지역을 부산으로 바꾸면 부산 지도의 부지가 보이고(부산 고화질
-  // 지도 실측 결과 빈 부지 6곳 × 소형 10개 = 60개), 서울에서 골랐던
-  // 선택은 풀린다.
+  // 지역을 부산으로 바꾸면 부산 지도의 부지가 보이고(2026-12 고화질
+  // 지도 재교체 후 실측 결과 빈 부지 5곳 × 소형 10개 = 50개), 서울에서
+  // 골랐던 선택은 풀린다.
   await page.getByTestId('town-building-region-button').click()
   await page.getByTestId('town-building-region-option-busan').click()
   await expect(page.getByTestId('town-building-region-button')).toContainText('부산광역시')
   await expect(page.getByTestId('town-building-selected-plot')).toContainText('지도에서 빈 부지를 클릭하세요.')
-  await expect(plots).toHaveCount(60)
+  await expect(plots).toHaveCount(50)
 
   await plots.first().click()
   await expect(page.getByTestId('town-building-type-pharmacy')).toHaveAttribute('class', /border-yellow-300/)
