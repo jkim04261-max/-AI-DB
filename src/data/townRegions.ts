@@ -142,16 +142,20 @@ const TOWN_REGIONS_RAW: { id: string; label: string; mapSrc: string; plots: Larg
   // 중심 좌표를 색상 기반 연결요소 분석으로 직접 측정해 전용 좌표를
   // 썼다 — 부산은 실측 결과 빈 부지가 6개 발견되어(최소 5개 조건을
   // 넘음) 전부 등록했다.
+  // 서울: 2026-12 사용자가 더 높은 품질의 고해상도 개별 원본(남산
+  // 타워+한강 연상 강+다리+학교+병원 랜드마크로 식별)으로 재교체 —
+  // 새 그림 기준으로 색상 연결요소 분석을 다시 실행해 실측 좌표
+  // 5곳을 갱신했다.
   {
     id: 'seoul',
     label: '서울특별시',
     mapSrc: regionImageSrc('seoul'),
     plots: [
-      { id: 'plot-1', label: '부지 1', left: 49.3, top: 77.3 },
-      { id: 'plot-2', label: '부지 2', left: 32.2, top: 61.4 },
-      { id: 'plot-3', label: '부지 3', left: 81.5, top: 54.1 },
-      { id: 'plot-4', label: '부지 4', left: 27.5, top: 28.4 },
-      { id: 'plot-5', label: '부지 5', left: 64.4, top: 29.2 },
+      { id: 'plot-1', label: '부지 1', left: 18.5, top: 79.9 },
+      { id: 'plot-2', label: '부지 2', left: 33.0, top: 63.6 },
+      { id: 'plot-3', label: '부지 3', left: 80.4, top: 59.3 },
+      { id: 'plot-4', label: '부지 4', left: 32.4, top: 35.5 },
+      { id: 'plot-5', label: '부지 5', left: 79.9, top: 35.9 },
     ],
   },
   // 부산: 2026-12 사용자가 더 높은 품질의 고해상도 개별 원본(분홍색
