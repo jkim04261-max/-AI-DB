@@ -6,14 +6,37 @@
 //
 // 부지 좌표는 각 지역 지도 이미지(원본 비율 그대로, object-cover로
 // 표시) 위의 백분율 좌표다. 아직 고화질 개별 원본으로 교체하지 못한
-// 10개 지역(대구·광주·세종·경기·강원·충북·충남·전북·전남·경남)은
-// 공유 템플릿 좌표([[14,68],[30,36],[50,15],[85,32],[85,72]])를
-// 기본으로 쓰고, 겹치는 부지(건물 옥상·하천·도로와 겹침)만
-// 제외했다 — 무리하게 배치하지 말고 "추가 이미지가 필요한 지역"으로
-// 보고하라는 지시에 따른 것이다(최종 보고서에 지역별 제외 내역을
-// 명시한다). 제주·서울·부산·인천·경북·대전·울산은 실제 고해상도
-// 개별 원본을 받아, 그 그림에 그려진 빈 부지 핀/사각형의 실제
-// 위치를 직접 측정해 전용 좌표를 썼다.
+// 2개 지역(세종·충북)은 공유 템플릿 좌표
+// ([[14,68],[30,36],[50,15],[85,32],[85,72]])를 기본으로 쓰고,
+// 겹치는 부지(건물 옥상·하천·도로와 겹침)만 제외했다 — 무리하게
+// 배치하지 말고 "추가 이미지가 필요한 지역"으로 보고하라는 지시에
+// 따른 것이다(최종 보고서에 지역별 제외 내역을 명시한다). 나머지
+// 15개 지역은 실제 고해상도 개별 원본을 받아, 그 그림에 그려진 빈
+// 부지 핀/사각형의 실제 위치를 직접 측정해 전용 좌표를 썼다 — 대부분
+// 5곳이지만, 대구·경기·부산(교체 전)은 그림에 실제로 그려진 빈
+// 부지 수가 각각 6/6/6(부산은 교체 후 5)으로 측정돼 그 수 그대로
+// 등록했다(부지 수를 5개로 맞추려고 실제 있는 부지를 빼거나 없는
+// 부지를 지어내지 않았다).
+//
+// 지시서(2026-12 긴급 수정 — 지도 화질·타지역 노출 점검): 아직도
+// 공유 템플릿을 쓰는 지역의 기존 이미지는 애초에 사용자가 제공한
+// 지역 선택 메뉴용 4×4 격자 참고 이미지 한 장을 칸별로 자른
+// 것이었고(진짜 개별 지도가 아님), 자를 때 경계가 부정확해 다음
+// 지역 카드 테두리/배지 일부가 매 파일 하단에 같이 잘려 들어갔다
+// (= "다른 지역 이미지 일부 노출" 신고의 직접 원인). 당초 10개
+// 지역이 이 결함을 가지고 있었고, 전부 1920×965에서 1920×895로
+// 균일하게 아래쪽만 다시 잘라 bleed만 제거했다(격자 참고 이미지
+// 원본은 git 이력에 커밋된 적이 없어 더 나은 원본으로 다시 자를
+// 방법이 없음 — 신규 고해상도 지도 제작 필요). 이후 사용자가 순차로
+// 보내준 신규 개별 고해상도 원본으로 10개 중 8개(충남·전북·전남·
+// 경남·광주·강원·대구·경기)를 교체했고, 이미 실제 원본이 있던
+// 경북·대전(2회 교체)·울산·인천·부산 5곳도 더 높은 품질의 신규
+// 원본으로 교체했다 — 매번 SHARED_TEMPLATE 대신 색상 기반 연결요소
+// 분석(ImageMagick -connected-components)으로 각 그림에 실제로
+// 그려진 빈 잔디 부지의 중심 좌표를 측정해 전용 좌표로 등록했다
+// (다음으로 큰 블록과 면적 차이가 뚜렷해 경계가 명확함).
+// 아직도 공유 템플릿을 쓰는 "신규 제작 필요" 지역은 세종·충북 2곳만
+// 남았다(최종 보고서 참고).
 
 export interface TownPlot {
   id: string
@@ -119,99 +142,232 @@ const TOWN_REGIONS_RAW: { id: string; label: string; mapSrc: string; plots: Larg
   // 중심 좌표를 색상 기반 연결요소 분석으로 직접 측정해 전용 좌표를
   // 썼다 — 부산은 실측 결과 빈 부지가 6개 발견되어(최소 5개 조건을
   // 넘음) 전부 등록했다.
+  // 서울: 2026-12 사용자가 더 높은 품질의 고해상도 개별 원본(남산
+  // 타워+한강 연상 강+다리+학교+병원 랜드마크로 식별)으로 재교체 —
+  // 새 그림 기준으로 색상 연결요소 분석을 다시 실행해 실측 좌표
+  // 5곳을 갱신했다.
   {
     id: 'seoul',
     label: '서울특별시',
     mapSrc: regionImageSrc('seoul'),
     plots: [
-      { id: 'plot-1', label: '부지 1', left: 49.3, top: 77.3 },
-      { id: 'plot-2', label: '부지 2', left: 32.2, top: 61.4 },
-      { id: 'plot-3', label: '부지 3', left: 81.5, top: 54.1 },
-      { id: 'plot-4', label: '부지 4', left: 27.5, top: 28.4 },
-      { id: 'plot-5', label: '부지 5', left: 64.4, top: 29.2 },
+      { id: 'plot-1', label: '부지 1', left: 18.5, top: 79.9 },
+      { id: 'plot-2', label: '부지 2', left: 33.0, top: 63.6 },
+      { id: 'plot-3', label: '부지 3', left: 80.4, top: 59.3 },
+      { id: 'plot-4', label: '부지 4', left: 32.4, top: 35.5 },
+      { id: 'plot-5', label: '부지 5', left: 79.9, top: 35.9 },
     ],
   },
+  // 부산: 2026-12 사용자가 더 높은 품질의 고해상도 개별 원본(분홍색
+  // 사장교+해안 빌딩+리조트 해변+요트+전망대·정자각 랜드마크로 식별)
+  // 으로 재교체 — 새 그림 기준으로 색상 연결요소 분석을 다시 실행해
+  // 실측 좌표 5곳을 갱신했다(새 그림에는 실제로 그려진 빈 부지가
+  // 5곳이라 기존 6곳에서 줄었다 — 억지로 6개를 유지하지 않았다).
   {
     id: 'busan',
     label: '부산광역시',
     mapSrc: regionImageSrc('busan'),
     plots: [
-      { id: 'plot-1', label: '부지 1', left: 27.7, top: 54.1 },
-      { id: 'plot-2', label: '부지 2', left: 78.0, top: 55.9 },
-      { id: 'plot-3', label: '부지 3', left: 65.9, top: 67.6 },
-      { id: 'plot-4', label: '부지 4', left: 44.3, top: 70.8 },
-      { id: 'plot-5', label: '부지 5', left: 69.0, top: 29.1 },
-      { id: 'plot-6', label: '부지 6', left: 32.9, top: 37.3 },
+      { id: 'plot-1', label: '부지 1', left: 21.2, top: 54.9 },
+      { id: 'plot-2', label: '부지 2', left: 70.6, top: 74.4 },
+      { id: 'plot-3', label: '부지 3', left: 69.3, top: 53.0 },
+      { id: 'plot-4', label: '부지 4', left: 64.1, top: 34.1 },
+      { id: 'plot-5', label: '부지 5', left: 25.4, top: 32.3 },
     ],
   },
-  { id: 'daegu', label: '대구광역시', mapSrc: regionImageSrc('daegu'), plots: templatePlots() },
-  // 인천: 고해상도 개별 원본(강화대교+강화산성+갯벌+쌍농지 랜드마크로
-  // 식별)으로 교체 — 실측 좌표 5곳.
+  // 대구광역시: 2026-12 사용자가 보내준 고해상도 개별 원본(흰색 아치
+  // 기념탑+황금 구체+분수대+한옥 정자 랜드마크로 식별)으로 교체 —
+  // 색상 연결요소 분석에서 면적 상위 6개 블록이 전부 뚜렷한 사각형
+  // 빈 잔디로 확인되어(7번째부터 면적이 10배 이상 급감) 6곳 모두
+  // 실측 좌표로 등록했다. 이로써 "신규 제작 필요" 목록에서 제외한다.
+  {
+    id: 'daegu',
+    label: '대구광역시',
+    mapSrc: regionImageSrc('daegu'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 85.0, top: 53.9 },
+      { id: 'plot-2', label: '부지 2', left: 28.8, top: 92.9 },
+      { id: 'plot-3', label: '부지 3', left: 34.1, top: 70.0 },
+      { id: 'plot-4', label: '부지 4', left: 14.7, top: 50.2 },
+      { id: 'plot-5', label: '부지 5', left: 76.1, top: 25.3 },
+      { id: 'plot-6', label: '부지 6', left: 40.1, top: 33.0 },
+    ],
+  },
+  // 인천: 2026-12 사용자가 더 높은 품질의 고해상도 개별 원본(공항+
+  // 사장교+대형 교량+관람차+항만 크레인 랜드마크로 식별)으로 재교체 —
+  // 새 그림 기준으로 색상 연결요소 분석을 다시 실행해 실측 좌표
+  // 5곳을 갱신했다.
   {
     id: 'incheon',
     label: '인천광역시',
     mapSrc: regionImageSrc('incheon'),
     plots: [
-      { id: 'plot-1', label: '부지 1', left: 34.7, top: 60.0 },
-      { id: 'plot-2', label: '부지 2', left: 71.4, top: 64.2 },
-      { id: 'plot-3', label: '부지 3', left: 87.0, top: 41.2 },
-      { id: 'plot-4', label: '부지 4', left: 38.3, top: 30.9 },
-      { id: 'plot-5', label: '부지 5', left: 72.2, top: 25.2 },
+      { id: 'plot-1', label: '부지 1', left: 52.8, top: 82.6 },
+      { id: 'plot-2', label: '부지 2', left: 82.8, top: 60.9 },
+      { id: 'plot-3', label: '부지 3', left: 31.4, top: 65.7 },
+      { id: 'plot-4', label: '부지 4', left: 28.3, top: 31.7 },
+      { id: 'plot-5', label: '부지 5', left: 73.8, top: 32.5 },
     ],
   },
-  { id: 'gwangju', label: '광주광역시', mapSrc: regionImageSrc('gwangju'), plots: templatePlots() },
-  // 대전: 고해상도 개별 원본(과학돔+원자 기호 건물+식물원 온실, 엑스포
-  // 과학공원 연상 랜드마크로 식별)으로 교체 — 실측 좌표 5곳.
+  // 광주광역시: 2026-12 사용자가 보내준 고해상도 개별 원본(흰색 쌍기둥
+  // 기념탑+광장+탑+곡선형 실내체육관 랜드마크로 식별)으로 교체 — 실측
+  // 좌표 5곳. 이로써 "신규 제작 필요" 목록에서 제외한다.
+  {
+    id: 'gwangju',
+    label: '광주광역시',
+    mapSrc: regionImageSrc('gwangju'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 53.6, top: 75.3 },
+      { id: 'plot-2', label: '부지 2', left: 80.4, top: 61.5 },
+      { id: 'plot-3', label: '부지 3', left: 27.7, top: 58.2 },
+      { id: 'plot-4', label: '부지 4', left: 26.2, top: 33.9 },
+      { id: 'plot-5', label: '부지 5', left: 71.5, top: 31.6 },
+    ],
+  },
+  // 대전: 2026-12 사용자가 한빛탑(높은 탑)+위성 안테나 건물까지 더
+  // 뚜렷하게 들어간 고해상도 개별 원본으로 재교체(직전 교체본을 한
+  // 번 더 정정) — 새 그림 기준으로 색상 연결요소 분석을 다시 실행해
+  // 실측 좌표 5곳을 갱신했다.
   {
     id: 'daejeon',
     label: '대전광역시',
     mapSrc: regionImageSrc('daejeon'),
     plots: [
-      { id: 'plot-1', label: '부지 1', left: 40.4, top: 74.0 },
-      { id: 'plot-2', label: '부지 2', left: 27.5, top: 58.2 },
-      { id: 'plot-3', label: '부지 3', left: 74.4, top: 52.7 },
-      { id: 'plot-4', label: '부지 4', left: 70.2, top: 34.7 },
-      { id: 'plot-5', label: '부지 5', left: 32.1, top: 35.8 },
+      { id: 'plot-1', label: '부지 1', left: 49.2, top: 76.9 },
+      { id: 'plot-2', label: '부지 2', left: 32.2, top: 60.9 },
+      { id: 'plot-3', label: '부지 3', left: 81.4, top: 53.7 },
+      { id: 'plot-4', label: '부지 4', left: 27.4, top: 28.2 },
+      { id: 'plot-5', label: '부지 5', left: 64.2, top: 28.9 },
     ],
   },
-  // 울산: 고해상도 개별 원본(고래 동상+석유화학단지+항만, 장생포
-  // 연상 랜드마크로 식별)으로 교체 — 실측 좌표 5곳.
+  // 울산: 2026-12 사용자가 더 높은 품질의 고해상도 개별 원본(고래
+  // 동상+석유화학단지+항만+크레인+화물선 랜드마크로 식별)으로
+  // 재교체 — 새 그림 기준으로 색상 연결요소 분석을 다시 실행해 실측
+  // 좌표 5곳을 갱신했다.
   {
     id: 'ulsan',
     label: '울산광역시',
     mapSrc: regionImageSrc('ulsan'),
     plots: [
-      { id: 'plot-1', label: '부지 1', left: 55.6, top: 74.6 },
-      { id: 'plot-2', label: '부지 2', left: 24.5, top: 60.6 },
-      { id: 'plot-3', label: '부지 3', left: 80.6, top: 60.8 },
-      { id: 'plot-4', label: '부지 4', left: 73.1, top: 33.3 },
-      { id: 'plot-5', label: '부지 5', left: 30.6, top: 33.4 },
+      { id: 'plot-1', label: '부지 1', left: 55.4, top: 74.9 },
+      { id: 'plot-2', label: '부지 2', left: 24.0, top: 60.5 },
+      { id: 'plot-3', label: '부지 3', left: 80.4, top: 60.6 },
+      { id: 'plot-4', label: '부지 4', left: 72.6, top: 33.2 },
+      { id: 'plot-5', label: '부지 5', left: 30.3, top: 33.1 },
     ],
   },
   { id: 'sejong', label: '세종특별자치시', mapSrc: regionImageSrc('sejong'), plots: templatePlots() },
-  { id: 'gyeonggi', label: '경기도', mapSrc: regionImageSrc('gyeonggi'), plots: templatePlots() },
-  { id: 'gangwon', label: '강원도', mapSrc: regionImageSrc('gangwon'), plots: templatePlots() },
+  // 경기도: 2026-12 사용자가 보내준 고해상도 개별 원본(타원형 경기장+
+  // 돔+탑+강 다리+놀이터 랜드마크로 식별)으로 교체 — 대구와 마찬가지로
+  // 면적 상위 6개 블록이 전부 뚜렷한 사각형 빈 잔디로 확인되어 6곳
+  // 모두 실측 좌표로 등록했다. 이로써 "신규 제작 필요" 목록에서
+  // 제외한다.
+  {
+    id: 'gyeonggi',
+    label: '경기도',
+    mapSrc: regionImageSrc('gyeonggi'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 27.4, top: 85.0 },
+      { id: 'plot-2', label: '부지 2', left: 24.4, top: 60.0 },
+      { id: 'plot-3', label: '부지 3', left: 74.2, top: 66.5 },
+      { id: 'plot-4', label: '부지 4', left: 75.4, top: 45.0 },
+      { id: 'plot-5', label: '부지 5', left: 24.9, top: 32.1 },
+      { id: 'plot-6', label: '부지 6', left: 72.1, top: 28.5 },
+    ],
+  },
+  // 강원도: 2026-12 사용자가 보내준 고해상도 개별 원본(케이블카+산+
+  // 전망탑+강+학교 운동장 랜드마크로 식별)으로 교체 — 실측 좌표
+  // 5곳. 이로써 "신규 제작 필요" 목록에서 제외한다.
+  {
+    id: 'gangwon',
+    label: '강원도',
+    mapSrc: regionImageSrc('gangwon'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 24.8, top: 73.0 },
+      { id: 'plot-2', label: '부지 2', left: 62.3, top: 66.6 },
+      { id: 'plot-3', label: '부지 3', left: 87.2, top: 43.7 },
+      { id: 'plot-4', label: '부지 4', left: 72.7, top: 31.0 },
+      { id: 'plot-5', label: '부지 5', left: 28.6, top: 35.5 },
+    ],
+  },
   { id: 'chungbuk', label: '충청북도', mapSrc: regionImageSrc('chungbuk'), plots: templatePlots([1]) },
-  { id: 'chungnam', label: '충청남도', mapSrc: regionImageSrc('chungnam'), plots: templatePlots() },
-  { id: 'jeonbuk', label: '전라북도', mapSrc: regionImageSrc('jeonbuk'), plots: templatePlots() },
-  { id: 'jeonnam', label: '전라남도', mapSrc: regionImageSrc('jeonnam'), plots: templatePlots([1, 2]) },
-  // 경상북도: 고해상도 개별 원본(경주 고분+한옥 궁문+석탑 랜드마크로
-  // 식별)으로 교체 — 색상 기반 연결요소 분석에서 후보가 7개 나왔지만
-  // 그중 2개(신라 고분 봉분)는 실제로는 건설 불가능한 지형이라
-  // 스크린샷으로 확인 후 제외, 남은 5곳만 실측 좌표로 등록했다.
+  // 충청남도: 2026-12 사용자가 보내준 고해상도 개별 원본(등대+사장교+
+  // 갯벌+언덕 위 성곽문+황금 들판+온실 랜드마크로 식별)으로 교체 —
+  // ImageMagick 색상 연결요소 분석(연두색 잔디 마스크)에서 면적
+  // 상위 5개 블록만 추출해 실측 좌표로 등록했다.
+  {
+    id: 'chungnam',
+    label: '충청남도',
+    mapSrc: regionImageSrc('chungnam'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 38.2, top: 30.8 },
+      { id: 'plot-2', label: '부지 2', left: 72.2, top: 25.1 },
+      { id: 'plot-3', label: '부지 3', left: 34.6, top: 60.0 },
+      { id: 'plot-4', label: '부지 4', left: 71.3, top: 64.1 },
+      { id: 'plot-5', label: '부지 5', left: 87.0, top: 41.0 },
+    ],
+  },
+  // 전라북도: 2026-12 사용자가 보내준 고해상도 개별 원본(해상풍력+
+  // 한옥 궁궐형 건물군+탑+하천 랜드마크로 식별)으로 교체 — 실측
+  // 좌표 5곳.
+  {
+    id: 'jeonbuk',
+    label: '전라북도',
+    mapSrc: regionImageSrc('jeonbuk'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 47.4, top: 80.7 },
+      { id: 'plot-2', label: '부지 2', left: 79.1, top: 57.8 },
+      { id: 'plot-3', label: '부지 3', left: 30.6, top: 66.4 },
+      { id: 'plot-4', label: '부지 4', left: 88.4, top: 39.3 },
+      { id: 'plot-5', label: '부지 5', left: 32.0, top: 28.0 },
+    ],
+  },
+  // 전라남도: 2026-12 사용자가 보내준 고해상도 개별 원본(케이블카+
+  // 전망대+다도해 섬+차밭 느낌 계단식 밭 랜드마크로 식별)으로 교체 —
+  // 실측 좌표 5곳.
+  {
+    id: 'jeonnam',
+    label: '전라남도',
+    mapSrc: regionImageSrc('jeonnam'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 29.9, top: 62.8 },
+      { id: 'plot-2', label: '부지 2', left: 51.3, top: 74.2 },
+      { id: 'plot-3', label: '부지 3', left: 76.7, top: 55.1 },
+      { id: 'plot-4', label: '부지 4', left: 68.3, top: 26.2 },
+      { id: 'plot-5', label: '부지 5', left: 31.6, top: 32.4 },
+    ],
+  },
+  // 경상북도: 2026-12 사용자가 기존 실측 원본을 더 높은 품질의
+  // 고해상도 개별 원본(경주 고분+한옥 궁문+석탑 랜드마크로 식별,
+  // 기존과 동일 테마지만 신규 그림)으로 교체 요청 — 새 그림 기준으로
+  // 색상 연결요소 분석을 다시 실행해 실측 좌표 5곳을 갱신했다.
   {
     id: 'gyeongbuk',
     label: '경상북도',
     mapSrc: regionImageSrc('gyeongbuk'),
     plots: [
-      { id: 'plot-1', label: '부지 1', left: 49.1, top: 80.2 },
-      { id: 'plot-2', label: '부지 2', left: 28.0, top: 61.8 },
-      { id: 'plot-3', label: '부지 3', left: 26.9, top: 28.1 },
-      { id: 'plot-4', label: '부지 4', left: 80.6, top: 47.2 },
-      { id: 'plot-5', label: '부지 5', left: 70.5, top: 26.5 },
+      { id: 'plot-1', label: '부지 1', left: 49.1, top: 80.0 },
+      { id: 'plot-2', label: '부지 2', left: 28.0, top: 61.6 },
+      { id: 'plot-3', label: '부지 3', left: 26.9, top: 27.9 },
+      { id: 'plot-4', label: '부지 4', left: 80.6, top: 47.0 },
+      { id: 'plot-5', label: '부지 5', left: 70.5, top: 26.3 },
     ],
   },
-  { id: 'gyeongnam', label: '경상남도', mapSrc: regionImageSrc('gyeongnam'), plots: templatePlots([4]) },
+  // 경상남도: 2026-12 사용자가 보내준 고해상도 개별 원본(조선소
+  // 크레인+화물선+교량+등대 랜드마크로 식별)으로 교체 — 실측 좌표
+  // 5곳.
+  {
+    id: 'gyeongnam',
+    label: '경상남도',
+    mapSrc: regionImageSrc('gyeongnam'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 53.7, top: 78.7 },
+      { id: 'plot-2', label: '부지 2', left: 78.7, top: 52.2 },
+      { id: 'plot-3', label: '부지 3', left: 33.5, top: 57.2 },
+      { id: 'plot-4', label: '부지 4', left: 28.8, top: 27.9 },
+      { id: 'plot-5', label: '부지 5', left: 66.5, top: 25.7 },
+    ],
+  },
   {
     id: 'jeju',
     label: '제주특별자치도',
