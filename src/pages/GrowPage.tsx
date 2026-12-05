@@ -1184,6 +1184,7 @@ export default function GrowPage() {
                     tier={tier}
                     ageTier={ageTier}
                     ageNumber={ageNumber}
+                    evolving={evolvedTo !== null}
                     outfitId={inventory.equippedOutfit[character.companionType]}
                     // 지시서("누리AI 키우기 메인 화면 직업별 내부 배경
                     // 연동" + "직업군별 배경 자동 적용 개선"): 마켓에서
@@ -1232,9 +1233,9 @@ export default function GrowPage() {
                   {evolvedTo !== null && (
                     <span
                       data-testid="evolution-banner"
-                      className="motion-safe:animate-[grow-levelup-pop_2.8s_ease-out_forwards] pointer-events-none absolute left-1/2 top-[42%] whitespace-nowrap text-2xl font-extrabold text-cyan-200 drop-shadow-[0_0_24px_rgba(103,232,249,0.9)] sm:text-5xl"
+                      className="motion-safe:animate-[grow-levelup-pop_2.8s_ease-out_forwards] pointer-events-none absolute left-1/2 top-[42%] whitespace-nowrap text-2xl font-extrabold text-amber-200 drop-shadow-[0_0_24px_rgba(252,211,77,0.9)] sm:text-5xl"
                     >
-                      ✨ {AGE_TIER_STAGE_LABEL[evolvedTo]} 단계로 진화했어요!
+                      ✨ 축하합니다! {AGE_TIER_STAGE_LABEL[evolvedTo]} 단계로 성장했어요!
                     </span>
                   )}
                   {turnTransition && <TurnTransition label={TURN_TRANSITION_LABEL[turnTransition] ?? ''} />}
@@ -1439,6 +1440,13 @@ export default function GrowPage() {
               usage={usage}
               accountTier={accountTier}
               onBuyMoreUses={handleBuyMoreUses}
+              // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선):
+              // "다음 성장 단계로 이동하기"로 실제 DB 진화가 끝나면 —
+              // 가르치기·스스로 공부하기 시트(그 안의 직접 입력하기
+              // 폼까지 전부 포함)를 닫고 메인 화면으로 돌아간다. 위
+              // evolvedTo 효과(character.ageTier 변화를 감지)가 자동으로
+              // 황금빛 성장 연출과 캐릭터 이미지 전환을 이어서 보여준다.
+              onEvolutionConfirmed={() => setOpenSheet(null)}
             />
           )}
           {openSheet === 'quiz' && character.profession && (

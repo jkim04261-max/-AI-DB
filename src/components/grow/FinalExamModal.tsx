@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useGrowth, type CompanionType, type FinalExamQuestion } from '../../context/GrowthContext'
 import type { MissionProgress } from '../../data/characterMissions'
+import type { AgeTier } from '../../data/characterAge'
 import BottomSheet from './BottomSheet'
+import EvolutionConfirmCard from './EvolutionConfirmCard'
+
+const COMPANION_LABEL: Record<CompanionType, string> = { nuri: '누리', duri: '두리' }
 
 // 지시서(8세 학습 총 8문제 제한 및 10대 강제 레벨업 로직 수정): 8~9세
 // 8문제(직접입력3+객관식2+카드맞추기1+순서맞추기1+분류하기1)를 모두
@@ -25,14 +29,22 @@ export default function FinalExamModal({
   companionType,
   onClose,
   onPassed,
+  onEvolutionConfirmed,
   onOpenPassMarket,
   onReset,
 }: {
   companionType: CompanionType
   onClose: () => void
-  // 합격해서 teen으로 진화했을 때 — 호출부(InteractionPanel)가 missionProgress를
-  // 다시 반영하고 축하 대사를 띄울 수 있게 한다.
+  // 합격했을 때(진화 여부와 무관) — 호출부(InteractionPanel)가
+  // missionProgress를 다시 반영할 수 있게 한다. master_50s(60대 최종
+  // 시험)만 이 시점에 이미 진화(사실상 "마스터 인증")까지 끝나 있다.
   onPassed: (missionProgress: MissionProgress | null) => void
+  // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 사용자가
+  // "✨ 다음 성장 단계로 이동하기"를 눌러 실제로 DB 진화가 끝났을 때만
+  // 호출된다 — 호출부(InteractionPanel→GrowPage)가 가르치기 패널을
+  // 포함한 모든 모달을 닫고 메인 화면으로 돌아가 황금빛 성장 연출을
+  // 보여줄 수 있게 한다.
+  onEvolutionConfirmed: (newAgeTierStageLabel: string | null) => void
   // "마켓에서 패스권 구매" 선택 — 이 모달을 닫고 기존 "한도 소진" 구매
   // 유도 버튼과 같은 만능마켓 진입점을 그대로 연다(GrowPage의
   // onBuyMoreUses, 학습·교육관 카테고리에 패스권이 있다).
@@ -45,7 +57,7 @@ export default function FinalExamModal({
   // 남아 보인다).
   onReset: () => void
 }) {
-  const { getFinalExam, submitFinalExam, resetCharacterProgress } = useGrowth()
+  const { getFinalExam, submitFinalExam, confirmEvolution, resetCharacterProgress } = useGrowth()
 
   const [questions, setQuestions] = useState<FinalExamQuestion[] | null>(null)
   const [examToken, setExamToken] = useState<string | null>(null)
@@ -64,9 +76,19 @@ export default function FinalExamModal({
     message: string
     retakeExamToken: string | null
     wrongQuestions: { id: string; text: string; choices: string[]; correctAnswer: string; explanation: string }[]
+    isMasterExam: boolean
+    requiresConfirmation: boolean
+    fromAgeTier: AgeTier
+    toAgeTier: AgeTier | null
   } | null>(null)
   const [resetting, setResetting] = useState(false)
   const [resetError, setResetError] = useState<string | null>(null)
+  // 지시서(성장 중 중복 클릭 방지): confirmEvolution을 부르는 동안
+  // "다음 성장 단계로 이동하기"를 다시 누르지 못하게 한다 — 실제 상태는
+  // EvolutionConfirmCard 쪽에서 confirming으로도 막지만, 네트워크 왕복
+  // 중 onEvolutionConfirmed가 중복 호출되는 것까지 막으려면 여기서도
+  // 한 번 더 막아야 한다.
+  const evolvingRef = useRef(false)
 
   // 제출(자동 제출 포함)이 두 번 일어나지 않도록, 그리고 타이머 effect가
   // 매번 최신 답안을 읽을 수 있도록 ref로도 들고 있는다.
@@ -117,6 +139,10 @@ export default function FinalExamModal({
         message: data.message,
         retakeExamToken: data.retakeExamToken,
         wrongQuestions: data.wrongQuestions,
+        isMasterExam: data.isMasterExam,
+        requiresConfirmation: data.requiresConfirmation,
+        fromAgeTier: data.missionProgress?.ageTier ?? 'toddler',
+        toAgeTier: data.missionProgress?.nextAgeTier ?? null,
       })
       if (data.passed) onPassed(data.missionProgress)
     } catch (err) {
@@ -169,6 +195,17 @@ export default function FinalExamModal({
   }
 
   const allAnswered = answers.length > 0 && answers.every((a) => a !== null)
+
+  const handleConfirmEvolution = async () => {
+    if (evolvingRef.current) return
+    evolvingRef.current = true
+    try {
+      const data = await confirmEvolution(companionType)
+      onEvolutionConfirmed(data.newAgeTierStageLabel)
+    } finally {
+      evolvingRef.current = false
+    }
+  }
 
   return (
     <BottomSheet title="📝 종합 최종 시험" onClose={onClose} variant="mission">
@@ -234,7 +271,21 @@ export default function FinalExamModal({
         </div>
       )}
 
-      {result && result.passed && (
+      {result && result.passed && result.requiresConfirmation && result.toAgeTier && (
+        <div data-testid="final-exam-passed">
+          <EvolutionConfirmCard
+            companionType={companionType}
+            companionName={COMPANION_LABEL[companionType]}
+            fromAgeTier={result.fromAgeTier}
+            toAgeTier={result.toAgeTier}
+            score={result.score}
+            onConfirm={handleConfirmEvolution}
+            onLater={onClose}
+          />
+        </div>
+      )}
+
+      {result && result.passed && !result.requiresConfirmation && (
         <div data-testid="final-exam-passed" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-400/10 p-4">
           <p className="text-xl font-extrabold text-emerald-200">🎉 합격이에요!</p>
           <p className="text-base font-semibold text-emerald-100">{result.message}</p>

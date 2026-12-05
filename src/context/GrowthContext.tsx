@@ -350,6 +350,26 @@ interface GrowthContextValue {
       // 서명 토큰으로, 재시험 제출 시 examToken 자리에 그대로 넣는다.
       retakeExamToken: string | null
       wrongQuestions: { id: string; text: string; choices: string[]; correctAnswer: string; explanation: string }[]
+      // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 합격과
+      // 연령대 성장 확정을 분리한 뒤로는, nextAgeTier가 있는(= master_50s가
+      // 아닌) 티어에서 합격해도 이 응답만으로는 아직 진화하지 않는다
+      // (evolved는 항상 false) — requiresConfirmation이 true면 사용자가
+      // "다음 성장 단계로 이동하기"를 눌러 confirmEvolution을 불러야
+      // 실제로 진화한다. master_50s(60대 최종 시험)는 다음 단계가 없어
+      // 확인할 "성장"이 없으므로 requiresConfirmation이 항상 false다.
+      requiresConfirmation: boolean
+      isMasterExam: boolean
+    } & EvolutionUpdate
+  >
+  // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 합격
+  // 화면의 "✨ 다음 성장 단계로 이동하기" 버튼 — 실제 DB 진화는 이
+  // 함수를 호출해야만 일어난다. 이미 성장해버린 뒤(중복 클릭 등) 다시
+  // 불러도 서버가 evolved:false로 조용히 끝낸다(중복 성장 방지).
+  confirmEvolution: (companionType: CompanionType) => Promise<
+    {
+      newAgeTierStageLabel: string | null
+      missionProgress: MissionProgress | null
+      message: string
     } & EvolutionUpdate
   >
   // 만능마켓의 [8~9세 음서재 패스권] 구매 — 8미션·최종 시험을 전부
@@ -994,6 +1014,8 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
         newAgeTierLabel?: string | null
         retakeExamToken?: string | null
         wrongQuestions?: { id: string; text: string; choices: string[]; correctAnswer: string; explanation: string }[]
+        requiresConfirmation?: boolean
+        isMasterExam?: boolean
         error?: string
       }
       if (!res.ok || data.passed === undefined || data.score === undefined) {
@@ -1013,6 +1035,40 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
         newAgeTierLabel: data.newAgeTierLabel ?? null,
         retakeExamToken: data.retakeExamToken ?? null,
         wrongQuestions: data.wrongQuestions ?? [],
+        requiresConfirmation: data.requiresConfirmation ?? false,
+        isMasterExam: data.isMasterExam ?? false,
+      }
+    },
+    [updateCharacterAgeTier],
+  )
+
+  const confirmEvolution = useCallback(
+    async (companionType: CompanionType) => {
+      const res = await fetch('/api/character?action=confirm-evolution', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ companionType }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        evolved?: boolean
+        newAgeTier?: AgeTier | null
+        newAgeTierLabel?: string | null
+        newAgeTierStageLabel?: string | null
+        missionProgress?: MissionProgress | null
+        message?: string
+        error?: string
+      }
+      if (!res.ok) {
+        throw new Error(data.error || '성장 처리 중 오류가 발생했어요.')
+      }
+      if (data.newAgeTier) updateCharacterAgeTier(companionType, data.newAgeTier)
+      return {
+        evolved: data.evolved ?? false,
+        newAgeTier: data.newAgeTier ?? null,
+        newAgeTierLabel: data.newAgeTierLabel ?? null,
+        newAgeTierStageLabel: data.newAgeTierStageLabel ?? null,
+        missionProgress: data.missionProgress ?? null,
+        message: data.message ?? '',
       }
     },
     [updateCharacterAgeTier],
@@ -1216,6 +1272,7 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
         submitObjectiveQuiz,
         getFinalExam,
         submitFinalExam,
+        confirmEvolution,
         purchaseFinalExamPass,
         resetCharacterProgress,
         getExam,

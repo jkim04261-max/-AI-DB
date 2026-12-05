@@ -323,6 +323,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       await handlePurchaseFinalExamPass(req, res, session.sub)
       return
     }
+    if (action === 'confirm-evolution') {
+      await handleConfirmEvolution(req, res, session.sub)
+      return
+    }
     if (action === 'reset-character-progress') {
       await handleResetCharacterProgress(req, res, session.sub)
       return
@@ -1782,6 +1786,17 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
       res.status(400).json({ error: '이미 최종 마스터 시험에 합격했어요. 더 이상 볼 시험이 없어요.' })
       return
     }
+    // 지시서(시험 합격과 연령대 성장 확정 분리): nextAgeTier가 있는
+    // 티어에서 이미 합격해 성장 확인을 기다리는 중이라면(아직 "다음
+    // 성장 단계로 이동하기"를 누르지 않음) 새 시험을 다시 내주지 않는다
+    // — 중복 응시 방지. 프런트는 이 상태를 missions 응답의
+    // finalExamPassed로 미리 감지해 시험 버튼 대신 성장 확인 카드를
+    // 보여주지만, 이 가드는 그 화면을 거치지 않고 직접 API를 다시
+    // 부르는 경우에도 동일하게 막는다.
+    if (nextAgeTier(tier) && character.final_exam_passed) {
+      res.status(400).json({ error: '이미 종합 최종 시험에 합격했어요. 다음 성장 단계로 이동해주세요.' })
+      return
+    }
     if (character.final_exam_attempts >= 2) {
       res.status(400).json({ error: '재시험 기회를 모두 사용했어요. 마켓에서 패스권을 구매하거나 처음부터 다시 키워주세요.' })
       return
@@ -1931,19 +1946,47 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
 
     if (passed) {
       await sql`UPDATE characters SET final_exam_passed = true WHERE id = ${character.id} AND user_id = ${userId}`
-      const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.level, character.mission_unlocked_tier, true, character.reset_at)
-      // 지시서(60대 최종 시험 합격 시 기존 전문가·명장·명예 인증 시스템과
-      // 연동): 이 저장소에는 별도의 "전문가 인증/명예" DB·배지 시스템이
-      // 없다 — 가장 가까운 기존 개념인 AGE_TIER_STAGE_LABEL.master_50s
-      // ('마스터')과, 합격 즉시 영구적으로 유지되는 final_exam_passed
-      // 플래그(이 티어는 다음이 없어 evolve로 소비되지 않는다)를 그대로
-      // 활용해 "마스터(명장) 인증" 문구로 연결한다. 전용 포인트·뱃지·
-      // 랭킹이 필요하면 별도 기능으로 설계해야 한다(최종 보고서에 명시).
+      // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 시험
+      // 합격과 연령대 성장 확정을 분리한다 — 합격 직후 바로
+      // maybeEvolveAgeTier를 불러 진화시키지 않고, final_exam_passed만
+      // true로 남겨둔다. 실제 진화는 사용자가 합격 화면에서 "다음 성장
+      // 단계로 이동하기"를 눌러 handleConfirmEvolution을 호출할 때만
+      // 일어난다("나중에 성장하기"를 눌러도 합격 기록은 그대로 남아,
+      // 새로고침·재로그인 후에도 다시 성장 확인 화면으로 들어갈 수
+      // 있다). master_50s(60대 최종 시험)는 다음 연령대가 없어 확인할
+      // "성장"이 없으므로 예외적으로 이 자리에서 즉시 마무리한다(지시서
+      // #3: "60대 최종 시험 → 전문가 인증 및 최종 성장 완료").
       const isMasterExam = !nextAgeTier(tier)
-      const message = isMasterExam
-        ? `🏆 60대 최종 마스터 시험 합격이에요! ${score}점(모두 정답)을 받았어요. ${AGE_TIER_STAGE_LABEL.master_50s}(명장)로 공식 인증되었습니다!`
-        : buildFinalExamResultMessage(true, score, character.final_exam_attempts + 1, evolveResult.newAgeTierStageLabel)
+      if (isMasterExam) {
+        const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.level, character.mission_unlocked_tier, true, character.reset_at)
+        // 지시서(60대 최종 시험 합격 시 기존 전문가·명장·명예 인증
+        // 시스템과 연동): 이 저장소에는 별도의 "전문가 인증/명예" DB·
+        // 배지 시스템이 없다 — 가장 가까운 기존 개념인
+        // AGE_TIER_STAGE_LABEL.master_50s('마스터')과, 합격 즉시
+        // 영구적으로 유지되는 final_exam_passed 플래그(이 티어는 다음이
+        // 없어 evolve로 소비되지 않는다)를 그대로 활용해 "마스터(명장)
+        // 인증" 문구로 연결한다. 전용 포인트·뱃지·랭킹이 필요하면 별도
+        // 기능으로 설계해야 한다(최종 보고서에 명시).
+        const message = `🏆 60대 최종 마스터 시험 합격이에요! ${score}점(모두 정답)을 받았어요. ${AGE_TIER_STAGE_LABEL.master_50s}(명장)로 공식 인증되었습니다!`
+        res.status(200).json({
+          passed: true,
+          score,
+          results,
+          message,
+          attemptNumber: character.final_exam_attempts + 1,
+          blocked: false,
+          missionProgress: evolveResult.missionProgress,
+          evolved: evolveResult.evolved,
+          newAgeTier: evolveResult.newAgeTier,
+          newAgeTierLabel: evolveResult.newAgeTierLabel,
+          isMasterExam: true,
+          requiresConfirmation: false,
+        })
+        return
+      }
 
+      const missionProgress = await getMissionProgress(userId, character.id, tier, character.reset_at, true)
+      const message = buildFinalExamResultMessage(true, score, character.final_exam_attempts + 1, null)
       res.status(200).json({
         passed: true,
         score,
@@ -1951,11 +1994,12 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
         message,
         attemptNumber: character.final_exam_attempts + 1,
         blocked: false,
-        missionProgress: evolveResult.missionProgress,
-        evolved: evolveResult.evolved,
-        newAgeTier: evolveResult.newAgeTier,
-        newAgeTierLabel: evolveResult.newAgeTierLabel,
-        isMasterExam,
+        missionProgress,
+        evolved: false,
+        newAgeTier: null,
+        newAgeTierLabel: null,
+        isMasterExam: false,
+        requiresConfirmation: true,
       })
       return
     }
@@ -1994,6 +2038,66 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
   } catch (err) {
     console.error('[api/character] unexpected error on final-exam-submit', err)
     res.status(500).json({ error: '채점 중 오류가 발생했어요.' })
+  }
+}
+
+// 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 합격 화면의
+// "✨ 다음 성장 단계로 이동하기" 버튼이 부르는 핸들러 — 실제 진화(DB
+// 저장)는 여기서만 일어난다. character.final_exam_passed가 이미 서버에
+// 저장돼 있으므로("나중에 성장하기"를 고른 뒤 새로고침·재로그인해도
+// 유지), 이 요청 자체는 그 값을 다시 true로 만들지 않고 그대로 읽어
+// 쓴다 — 두 번 연속 호출해도(중복 클릭·네트워크 재시도) 첫 호출에서
+// maybeEvolveAgeTier가 이미 mission_unlocked_tier를 다음 티어로 옮기고
+// final_exam_passed를 false로 리셋해두므로, 두 번째 호출은
+// effectiveAgeTier가 가리키는 "다음" 티어에서 nextAgeTier/게이트 조건을
+// 다시 평가해 evolved:false로 조용히 끝난다(중복 성장·중복 보상 없음).
+async function handleConfirmEvolution(req: VercelRequest, res: VercelResponse, userId: number) {
+  const { companionType } = (req.body ?? {}) as { companionType?: unknown }
+
+  try {
+    await ensureCharacterTables()
+
+    const character = await findOwnCharacter(userId, companionType)
+    if (!character) {
+      res.status(404).json({ error: '캐릭터를 찾을 수 없어요.' })
+      return
+    }
+
+    if (!character.final_exam_passed) {
+      res.status(400).json({ error: '아직 종합 최종 시험에 합격하지 않았어요.' })
+      return
+    }
+
+    const tier = effectiveAgeTier(character)
+    if (!nextAgeTier(tier)) {
+      res.status(400).json({ error: '이미 마지막 연령대예요. 더 성장할 단계가 없어요.' })
+      return
+    }
+
+    const evolveResult = await maybeEvolveAgeTier(
+      userId,
+      character.id,
+      character.level,
+      character.mission_unlocked_tier,
+      character.final_exam_passed,
+      character.reset_at,
+    )
+
+    const message = evolveResult.evolved
+      ? `축하합니다! ${evolveResult.newAgeTierStageLabel}(으)로 성장했어요! 🎉`
+      : '이미 다음 연령대로 성장했어요.'
+
+    res.status(200).json({
+      evolved: evolveResult.evolved,
+      newAgeTier: evolveResult.newAgeTier,
+      newAgeTierLabel: evolveResult.newAgeTierLabel,
+      newAgeTierStageLabel: evolveResult.newAgeTierStageLabel,
+      missionProgress: evolveResult.missionProgress,
+      message,
+    })
+  } catch (err) {
+    console.error('[api/character] unexpected error on confirm-evolution', err)
+    res.status(500).json({ error: '성장 처리 중 오류가 발생했어요.' })
   }
 }
 

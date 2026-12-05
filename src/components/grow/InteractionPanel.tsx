@@ -17,6 +17,7 @@ import type { AccountTierState } from '../../hooks/useAccountTier'
 import type { CharacterPose } from './CharacterSprite'
 import ObjectiveQuizStep from './ObjectiveQuizStep'
 import FinalExamModal from './FinalExamModal'
+import EvolutionConfirmCard from './EvolutionConfirmCard'
 import CardMatchGame from '../games/CardMatchGame'
 import SequenceOrderGame from '../games/SequenceOrderGame'
 import CategorizeGame from '../games/CategorizeGame'
@@ -75,6 +76,7 @@ export default function InteractionPanel({
   usage,
   accountTier,
   onBuyMoreUses,
+  onEvolutionConfirmed,
 }: {
   character: Character
   profession: ProfessionId
@@ -99,6 +101,12 @@ export default function InteractionPanel({
   accountTier: AccountTierState
   // "만능마켓에서 구매하기" 버튼 클릭 — 호출부가 만능마켓 시트를 열어준다.
   onBuyMoreUses?: () => void
+  // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 사용자가
+  // "✨ 다음 성장 단계로 이동하기"를 눌러 실제 DB 진화가 끝났을 때만
+  // 호출된다 — 호출부(GrowPage)가 가르치기·스스로 공부하기 시트를
+  // 포함한 모든 모달을 닫고 메인 화면으로 돌아가 황금빛 성장 연출을
+  // 보여준다.
+  onEvolutionConfirmed?: () => void
 }) {
   const {
     verifyKnowledge,
@@ -108,6 +116,7 @@ export default function InteractionPanel({
     completeSequenceGame,
     completeCategorizeGame,
     getMissionProgress,
+    confirmEvolution,
     listKnowledge,
     listMessages,
     tickets,
@@ -362,8 +371,17 @@ export default function InteractionPanel({
   // 직접 원인 중 하나다).
   const isGenericTier = !isToddlerStagedFlow && !isTeenStagedFlow
   const genericTierComplete = isGenericTier && missionProgress?.allConfirmed === true
+  // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 시험
+  // 합격(final_exam_passed=true)과 연령대 성장 확정을 분리했으므로,
+  // "나중에 성장하기"를 고른 뒤 패널을 다시 열어도(새로고침·재로그인
+  // 포함) 이미 합격한 상태가 그대로 남아 있다 — nextAgeTier가 있다는
+  // 건 아직 진화 전(=master_50s가 아님)이라는 뜻이라, 이때는
+  // toddler/teen/일반 티어 구분 없이 전부 같은 "성장 확인" 카드를
+  // 보여주고 시험을 다시 보지 못하게 한다(중복 응시 방지).
+  const pendingEvolutionConfirm = missionProgress?.finalExamPassed === true && missionProgress?.nextAgeTier != null
   const showDirectInputCards =
     !missionProgressBlockedByError &&
+    !pendingEvolutionConfirm &&
     (!isToddlerStagedFlow || isToddlerDirectStep) &&
     (!isTeenStagedFlow || isTeenDirectStep) &&
     !genericTierComplete
@@ -1067,7 +1085,7 @@ export default function InteractionPanel({
           {categorizeGameError && <p className="text-base font-bold text-rose-300">{categorizeGameError}</p>}
         </div>
       )}
-      {isToddlerStagedFlow && toddlerStep === 'complete' && (
+      {isToddlerStagedFlow && toddlerStep === 'complete' && !pendingEvolutionConfirm && (
         <div data-testid="toddler-staged-flow-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
           <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
           <p className="text-sm font-semibold text-emerald-200/70">
@@ -1092,24 +1110,53 @@ export default function InteractionPanel({
             // 부르지 않는다) 식사/알바 3회 로테이션 카운터를 건드리지
             // 않는다 — 진화만 반영한다.
             //
-            // 지시서(전 연령대 종합 최종 시험 시스템): 예전엔 toddler
-            // 전용이라 "10대로 성장했어요"를 그대로 박아뒀다 — 이제
-            // 모든 연령대가 같은 모달을 쓰므로, 방금 돌아온 progress
-            // (진화 후 티어)로 어디로 성장했는지 동적으로 알린다.
-            // nextAgeTier가 없으면(master_50s) 더 올라갈 데가 없다는
-            // 뜻이라 "진화" 대신 "마스터 인증" 문구를 쓴다.
+            // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선):
+            // 시험 합격과 연령대 성장 확정을 분리한 뒤로는, nextAgeTier가
+            // 있는(=master_50s가 아닌) 티어는 이 시점에 아직 진화하지
+            // 않았다(모달 안의 EvolutionConfirmCard가 축하 메시지를
+            // 이미 보여주므로 채팅 줄을 또 띄우지 않는다) — 실제
+            // "성장했어요" 알림은 onEvolutionConfirmed에서만 보낸다.
+            // nextAgeTier가 없으면(master_50s) 이 시점에 이미 마스터
+            // 인증까지 끝난 상태라 바로 알린다.
             setMissionProgress(progress)
-            const celebrationText = progress?.nextAgeTier
-              ? `종합 최종 시험 합격! ${progress.ageTierLabel}로 성장했어요. 🎉`
-              : '🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!'
-            pushLine('character', celebrationText)
+            if (!progress?.nextAgeTier) {
+              pushLine('character', '🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!')
+              flashPose('happy', 2500)
+            }
+          }}
+          onEvolutionConfirmed={(newAgeTierStageLabel) => {
+            setFinalExamOpen(false)
+            pushLine('character', `축하합니다! ${newAgeTierStageLabel ?? ''} 단계로 성장했어요! 🎉`)
             flashPose('happy', 2500)
+            onEvolutionConfirmed?.()
           }}
           onOpenPassMarket={() => {
             setFinalExamOpen(false)
             onBuyMoreUses?.()
           }}
           onReset={handleFinalExamReset}
+        />
+      )}
+      {/* 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 시험
+          합격 직후 "나중에 성장하기"를 눌러 모달만 닫혔던 경우(또는
+          새로고침·재로그인으로 다시 들어온 경우) — characters.final_exam_passed가
+          서버에 그대로 남아 있으므로, 시험을 다시 보여주지 않고 곧장
+          같은 "성장 확인" 카드를 다시 보여준다. toddler/teen/일반 티어
+          구분 없이 전부 이 하나의 카드로 처리한다. */}
+      {pendingEvolutionConfirm && !finalExamOpen && missionProgress && missionProgress.nextAgeTier && (
+        <EvolutionConfirmCard
+          companionType={character.companionType}
+          companionName={name}
+          fromAgeTier={missionProgress.ageTier}
+          toAgeTier={missionProgress.nextAgeTier}
+          onConfirm={async () => {
+            const data = await confirmEvolution(character.companionType)
+            if (data.missionProgress) setMissionProgress(data.missionProgress)
+            pushLine('character', `축하합니다! ${data.newAgeTierStageLabel ?? ''} 단계로 성장했어요! 🎉`)
+            flashPose('happy', 2500)
+            onEvolutionConfirmed?.()
+          }}
+          onLater={() => {}}
         />
       )}
 
@@ -1180,7 +1227,7 @@ export default function InteractionPanel({
           문구만 보여주고 끝나(버튼 없음), 10문제를 다 채워도 시험을 볼
           방법이 없었다("레벨만 채우면 진화해요!" 안내만 보이던 신고
           현상의 직접 원인). */}
-      {isTeenStagedFlow && teenStep === 'complete' && (
+      {isTeenStagedFlow && teenStep === 'complete' && !pendingEvolutionConfirm && (
         <div data-testid="teen-staged-flow-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
           <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
           <p className="text-sm font-semibold text-emerald-200/70">
@@ -1204,7 +1251,7 @@ export default function InteractionPanel({
           master_50s(60대)는 다음 연령대가 없는 마지막 단계라, 이미
           합격했다면(finalExamPassed) 버튼 대신 트로피만 보여준다
           (재응시 자체도 서버가 거부한다 — 중복 응시/중복 보상 방지). */}
-      {genericTierComplete &&
+      {genericTierComplete && !pendingEvolutionConfirm &&
         (missionProgress?.finalExamPassed ? (
           <div data-testid="generic-tier-master-passed" className="flex flex-col gap-2 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4">
             <p className="text-base font-bold text-amber-200">🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!</p>
