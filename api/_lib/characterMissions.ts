@@ -4,7 +4,6 @@ import {
   type MissionType,
   MISSION_TYPES,
   MISSIONS_REQUIRED_PER_TYPE_BY_TIER,
-  AGE_TIER_MIN_LEVEL,
   AGE_TIER_LABEL,
   AGE_TIER_STAGE_LABEL,
   ageTierForLevel,
@@ -118,16 +117,17 @@ export interface EvolveResult {
 
 // 저장/퀴즈/시험 등 XP가 바뀔 수 있는 모든 액션 뒤에 공통으로 호출한다.
 // level은 그 액션의 XP 반영이 끝난 *이후* 값을 넘겨야 한다(applyExpGain의
-// 결과) — teen 이후 단계는 레벨 조건(AGE_TIER_MIN_LEVEL)과 미션 조건(6개
-// 확정) 둘 다 만족해야만 실제로 진화한다(사용자 승인: "레벨 조건 유지 +
-// 미션 게이트 추가").
+// 결과) — level 인자는 pinnedTier가 null인 캐릭터의 "최초 1회" 티어
+// 고정(아래 참고)에만 쓰이고, 그 뒤로는 연령대 전환 여부를 전혀 좌우하지
+// 않는다.
 //
-// 지시서 #03(8~9살 시험 시스템 전면 개편): toddler(8~9살)→teen(10대) 첫
-// 진화만은 예외 — 유형별(예시 문제 풀이형=subjective/객관식=objective/
-// 노하우 설계형=knowhow) 2개씩 총 6개를 확정 저장하면, 레벨이 얼마든
-// (AGE_TIER_MIN_LEVEL.teen=5에 못 미쳐도) 그 즉시 진화한다. 그 다음
-// 단계(teen→junior_20s 이후)는 명시적으로 요청받은 범위 밖이라 기존
-// 레벨+미션 이중 게이트를 그대로 둔다.
+// 지시서(긴급 수정: 전 연령대 학습 완료 후 레벨 부족으로 종합 최종 시험
+// 및 성장 불가 문제): toddler→teen뿐 아니라 teen→junior_20s 이후 모든
+// 전환에서도 레벨 조건(AGE_TIER_MIN_LEVEL)을 완전히 제거했다 — 해당
+// 티어의 필수 학습 미션을 전부 확정(allConfirmed)하기만 하면 레벨과
+// 무관하게 종합 최종 시험에 응시할 수 있고, 합격하면 레벨과 무관하게
+// 성장한다. 레벨업 자체(XP 지급·레벨 계산)는 전혀 건드리지 않았다 —
+// 단지 연령대 성장의 게이트에서 빠졌을 뿐이다.
 //
 // pinnedTier가 null(아직 한 번도 이 게이트를 평가받은 적 없는 캐릭터 —
 // 이 기능이 생기기 전부터 있던 모든 캐릭터 포함)이면, 그 "첫 평가" 시점의
@@ -178,9 +178,15 @@ export async function maybeEvolveAgeTier(
   for (;;) {
     const next = nextAgeTier(tier)
     if (!next) break
-    // 지시서 #03: toddler → teen 진입만은 레벨 조건을 보지 않는다.
-    const levelSatisfied = tier === 'toddler' ? true : level >= AGE_TIER_MIN_LEVEL[next]
-    if (!levelSatisfied) break
+    // 지시서(긴급 수정: 전 연령대 학습 완료 후 레벨 부족으로 종합 최종
+    // 시험 및 성장 불가 문제): 모든 전환(toddler→teen 포함)에서 레벨
+    // 조건을 완전히 제외한다 — 연령대 성장의 유일한 게이트는 "해당
+    // 티어의 필수 학습 미션을 전부 확정"과 "종합 최종 시험 합격" 둘
+    // 뿐이다. 레벨/XP 자체는 여전히 정상적으로 쌓이고 표시되지만(레벨
+    // 시스템 자체를 삭제하지 말라는 지시서), 더 이상 시험 응시나 성장
+    // 여부를 좌우하지 않는다 — teen→junior_20s 이상에서 레벨이 미션
+    // 완료 속도보다 느리게 올라 "미션은 다 했는데 레벨이 모자라
+    // 성장이 안 된다"는 문제를 근본적으로 없앤다.
     const progress = await getMissionProgress(userId, characterId, tier, resetAt)
     if (!progress.allConfirmed) break
     if (!examPassedForCurrentTier) break
