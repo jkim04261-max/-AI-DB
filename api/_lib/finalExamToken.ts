@@ -21,6 +21,13 @@ export interface FinalExamTokenPayload {
   userId: number
   characterId: number
   companionType: string
+  // 지시서(전 연령대 종합 최종 시험 시스템 — 중복 응시/중복 보상
+  // 방지): 이 시험이 어느 연령대 것인지 토큰에 못박는다. 토큰 발급
+  // 뒤 같은 캐릭터가 이미 진화해버린 상태에서(예: 뒤로가기로 캐시된
+  // 낡은 시험을 다시 제출) 제출하면, 제출 시점의 현재 티어와 이
+  // 값이 달라 거부된다 — 그렇지 않으면 이미 지나간 티어의 합격
+  // 처리가 다음(실제로는 아직 안 치른) 티어에 잘못 적용될 수 있다.
+  tier: string
   questions: FinalExamTokenQuestion[]
 }
 
@@ -85,6 +92,7 @@ export function verifyFinalExamToken(token: unknown): FinalExamTokenPayload | nu
       typeof parsed.userId !== 'number' ||
       typeof parsed.characterId !== 'number' ||
       typeof parsed.companionType !== 'string' ||
+      typeof parsed.tier !== 'string' ||
       !Array.isArray(parsed.questions) ||
       parsed.questions.length === 0 ||
       !parsed.questions.every(isValidQuestion) ||
@@ -98,6 +106,7 @@ export function verifyFinalExamToken(token: unknown): FinalExamTokenPayload | nu
       userId: parsed.userId,
       characterId: parsed.characterId,
       companionType: parsed.companionType,
+      tier: parsed.tier,
       questions: parsed.questions as FinalExamTokenQuestion[],
     }
   } catch {

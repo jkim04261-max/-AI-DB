@@ -94,6 +94,7 @@ export default function GameStage({
   backgroundOverride,
   ageTier,
   ageNumber,
+  evolving,
 }: {
   companionType: CompanionType
   profession: ProfessionId | null
@@ -116,6 +117,11 @@ export default function GameStage({
   // ageTier(6단계)보다 더 촘촘한 표시용 값이다. 지정하지 않으면 뱃지를
   // 그리지 않는다.
   ageNumber?: number
+  // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 성장이
+  // 막 확정된 직후(GrowPage의 evolvedTo와 같은 타이밍) ~2.5초간 true —
+  // 캐릭터 그림 뒤에 황금빛 광채를 보여주고, ageTier가 바뀌는 순간
+  // 그림 자체도 부드럽게 확대·페이드인되게 한다.
+  evolving?: boolean
 }) {
   const scene = backgroundOverride ?? sceneForProfession(profession)
   const [tapped, setTapped] = useState(false)
@@ -230,8 +236,16 @@ export default function GameStage({
           tabIndex={0}
           className="absolute inset-0 z-10 flex cursor-pointer items-center justify-center overflow-visible"
         >
+          {portraitSrc && evolving && (
+            <span
+              aria-hidden
+              data-testid="evolution-glow"
+              className="motion-safe:animate-[grow-evolution-glow_2.5s_ease-out] pointer-events-none absolute h-[70%] w-[70%] rounded-full bg-[radial-gradient(circle,rgba(252,211,77,0.75)_0%,rgba(252,211,77,0.25)_45%,transparent_75%)] blur-xl"
+            />
+          )}
           {portraitSrc && (
             <img
+              key={ageTier}
               data-testid={`illustrated-age-portrait-${companionType}`}
               src={portraitSrc}
               onError={handlePortraitError}
@@ -240,7 +254,13 @@ export default function GameStage({
               // 캐릭터와 '○세' 나이 배지 겹침 수정: 92%였던 높이를 줄여서
               // (items-center로 세로 가운데 정렬되므로 위아래 여백이
               // 똑같이 늘어난다) 머리 위에 배지가 들어갈 여백을 확보한다.
-              className="pointer-events-none h-[78%] w-auto object-contain transition-[filter] duration-200"
+              // key={ageTier}: 연령대가 바뀌면(성장 확정) img를 새로
+              // 마운트시켜 아래 reveal 애니메이션이 매번 처음부터 다시
+              // 재생되게 한다(성장 전→후 이미지 교체가 끊기지 않고
+              // 부드럽게 보이도록).
+              className={`relative z-10 pointer-events-none h-[78%] w-auto object-contain transition-[filter] duration-200 ${
+                evolving ? 'motion-safe:animate-[grow-evolution-reveal_1.2s_ease-out]' : ''
+              }`}
               style={{
                 filter: tapped
                   ? 'drop-shadow(0 0 20px rgba(212, 175, 55, 0.85)) drop-shadow(0 8px 16px rgba(0, 0, 0, 0.35))'

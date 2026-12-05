@@ -68,6 +68,11 @@ async function mockCharacterApi(
     // 않는 테스트를 위한 기본값, 다른 onXxx들과 같은 패턴).
     onFinalExam?: (route: Route) => Promise<void>
     onFinalExamSubmit?: (route: Route) => Promise<void>
+    // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): "✨ 다음
+    // 성장 단계로 이동하기" 버튼 전용 — 지정하지 않으면 teen으로 진화
+    // 성공을 내려주는 기본값을 쓴다(이 확인 단계 자체를 다루지 않는
+    // 테스트를 위한 기본값, 다른 onXxx들과 같은 패턴).
+    onConfirmEvolution?: (route: Route) => Promise<void>
     onPurchaseFinalExamPass?: (route: Route) => Promise<void>
     onResetCharacterProgress?: (route: Route) => Promise<void>
     // 지시서(한도 소진 시 구매 유도 UI) 전용 — 지정하지 않으면 소진되지
@@ -354,15 +359,59 @@ async function mockCharacterApi(
           passed,
           score: passed ? 100 : 0,
           results: [],
-          message: passed ? '종합 최종 시험 합격이에요! 100점(모두 정답)을 받았어요. 정말 대단해요! 🎉 청소년 단계로 성장했어요!' : '아쉽지만 불합격이에요.',
+          message: passed ? '종합 최종 시험 합격이에요! 100점(모두 정답)을 받았어요. 정말 대단해요!' : '아쉽지만 불합격이에요.',
           attemptNumber: 1,
           blocked: !passed,
-          retakeExamToken: passed ? null : null,
+          retakeExamToken: null,
           wrongQuestions: [],
+          // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선):
+          // 합격해도 이 응답만으로는 아직 진화하지 않는다(성장 확인
+          // 전까지 보류) — 이 테스트가 커버하지 않는 fromAgeTier/
+          // toAgeTier는 toddler→teen으로 둔다.
+          missionProgress: passed
+            ? {
+                ageTier: 'toddler',
+                ageTierLabel: '8~9살',
+                byType: {
+                  objective: { type: 'objective', confirmed: 0, required: 0, complete: true },
+                  subjective: { type: 'subjective', confirmed: 0, required: 0, complete: true },
+                  knowhow: { type: 'knowhow', confirmed: 0, required: 0, complete: true },
+                  card_game: { type: 'card_game', confirmed: 0, required: 0, complete: true },
+                  sequence_order: { type: 'sequence_order', confirmed: 0, required: 0, complete: true },
+                  categorize: { type: 'categorize', confirmed: 0, required: 0, complete: true },
+                },
+                confirmedTotal: 0,
+                requiredTotal: 0,
+                allConfirmed: true,
+                nextAgeTier: 'teen',
+                nextAgeTierLabel: '10대',
+                finalExamPassed: true,
+              }
+            : null,
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+          requiresConfirmation: passed,
+          isMasterExam: false,
+        }),
+      })
+      return
+    }
+    if (method === 'POST' && action === 'confirm-evolution') {
+      if (options.onConfirmEvolution) {
+        await options.onConfirmEvolution(route)
+        return
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          evolved: true,
+          newAgeTier: 'teen',
+          newAgeTierLabel: '10대',
+          newAgeTierStageLabel: '청소년',
           missionProgress: null,
-          evolved: passed,
-          newAgeTier: passed ? 'teen' : null,
-          newAgeTierLabel: passed ? '10대' : null,
+          message: '축하합니다! 청소년 단계로 성장했어요! 🎉',
         }),
       })
       return
@@ -3291,17 +3340,70 @@ test('passing the 종합 최종 시험 (all 8 questions correct) evolves toddler
           passed,
           score: passed ? 100 : 0,
           results: [],
-          message: passed
-            ? '종합 최종 시험 합격이에요! 100점(모두 정답)을 받았어요. 정말 대단해요! 🎉 청소년 단계로 성장했어요!'
-            : '아쉽지만 불합격이에요.',
+          message: passed ? '종합 최종 시험 합격이에요! 100점(모두 정답)을 받았어요. 정말 대단해요!' : '아쉽지만 불합격이에요.',
           attemptNumber: 1,
           blocked: false,
           retakeExamToken: passed ? null : 'tok-retake',
-          wrongQuestions: [],
-          missionProgress: null,
-          evolved: passed,
-          newAgeTier: passed ? 'teen' : null,
-          newAgeTierLabel: passed ? '10대' : null,
+          // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선):
+          // 합격해도 이 응답만으로는 아직 진화하지 않는다 — 성장 확인
+          // 카드가 fromAgeTier/toAgeTier를 그릴 수 있게 missionProgress를
+          // 함께 내려준다(ageTier는 아직 toddler, nextAgeTier가 teen).
+          missionProgress: passed
+            ? {
+                ageTier: 'toddler',
+                ageTierLabel: '8~9살',
+                byType: {
+                  objective: { type: 'objective', confirmed: 2, required: 2, complete: true },
+                  subjective: { type: 'subjective', confirmed: 0, required: 0, complete: true },
+                  knowhow: { type: 'knowhow', confirmed: 4, required: 4, complete: true },
+                  card_game: { type: 'card_game', confirmed: 1, required: 1, complete: true },
+                  sequence_order: { type: 'sequence_order', confirmed: 1, required: 1, complete: true },
+                  categorize: { type: 'categorize', confirmed: 0, required: 0, complete: true },
+                },
+                confirmedTotal: 8,
+                requiredTotal: 8,
+                allConfirmed: true,
+                nextAgeTier: 'teen',
+                nextAgeTierLabel: '10대',
+                finalExamPassed: true,
+              }
+            : null,
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+          requiresConfirmation: passed,
+          isMasterExam: false,
+        }),
+      })
+    },
+    onConfirmEvolution: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          evolved: true,
+          newAgeTier: 'teen',
+          newAgeTierLabel: '10대',
+          newAgeTierStageLabel: '청소년',
+          missionProgress: {
+            ageTier: 'teen',
+            ageTierLabel: '10대',
+            byType: {
+              objective: { type: 'objective', confirmed: 0, required: 2, complete: false },
+              subjective: { type: 'subjective', confirmed: 0, required: 0, complete: true },
+              knowhow: { type: 'knowhow', confirmed: 0, required: 5, complete: false },
+              card_game: { type: 'card_game', confirmed: 0, required: 1, complete: false },
+              sequence_order: { type: 'sequence_order', confirmed: 0, required: 1, complete: false },
+              categorize: { type: 'categorize', confirmed: 0, required: 1, complete: false },
+            },
+            confirmedTotal: 0,
+            requiredTotal: 10,
+            allConfirmed: false,
+            nextAgeTier: 'junior_20s',
+            nextAgeTierLabel: '20대',
+            finalExamPassed: false,
+          },
+          message: '축하합니다! 청소년 단계로 성장했어요! 🎉',
         }),
       })
     },
@@ -3320,7 +3422,9 @@ test('passing the 종합 최종 시험 (all 8 questions correct) evolves toddler
   await page.getByTestId('final-exam-submit-button').click()
 
   await expect(page.getByTestId('final-exam-passed')).toBeVisible()
-  await page.getByRole('button', { name: '확인' }).click()
+  await expect(page.getByTestId('evolution-before-portrait')).toHaveAttribute('src', /nuri-toddler/)
+  await expect(page.getByTestId('evolution-after-portrait')).toHaveAttribute('src', /nuri-teen/)
+  await page.getByTestId('confirm-evolution-button').click()
 
   await expect(page.getByTestId('evolution-banner')).toBeVisible()
   await expect(page.getByTestId('evolution-banner')).toContainText('청소년')
@@ -3573,6 +3677,10 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
       confirmed.categorize >= REQUIRED.categorize,
     nextAgeTier: 'junior_20s',
     nextAgeTierLabel: '20대',
+    // 지시서(전 연령대 종합 최종 시험 시스템): 미션을 다 채워도(allConfirmed)
+    // 종합 최종 시험에 합격하기 전까지는 false다 — 진화는 이 플래그가
+    // true가 된 뒤에만 일어난다(아래 onFinalExamSubmit 참고).
+    finalExamPassed: false,
   })
   // junior_20s(20대)는 이번 지시서 범위 밖이라 기존 균등분배 그대로다
   // (characterAge.ts의 splitMissionsRequiredByType(20) = 7+7+6+0).
@@ -3592,6 +3700,7 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
     allConfirmed: false,
     nextAgeTier: 'career_30s',
     nextAgeTierLabel: '30대',
+    finalExamPassed: false,
   }
 
   await mockCharacterApi(page, {
@@ -3624,13 +3733,72 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
         contentType: 'application/json',
         body: JSON.stringify({
           entry: { id: saveCount, character_id: 1, profession: 'accountant', title: 'x', original_content: 'y', final_content: 'y', verification_status: 'appropriate', source: 'user_taught', created_at: new Date().toISOString() },
-          savedReply: progress.allConfirmed ? '청년 단계로 성장했어요!' : '배웠어요!',
+          // 지시서(전 연령대 종합 최종 시험 시스템): 10문제를 다 채워도
+          // (progress.allConfirmed) 종합 최종 시험 전까지는 진화하지
+          // 않는다 — evolved/newAgeTier를 더 이상 여기서 내려보내지
+          // 않는다(아래 onFinalExamSubmit이 그 역할을 대신한다).
+          savedReply: '배웠어요!',
           expAwarded: 10,
           exp: saveCount * 10,
           level: 5,
           leveledUp: false,
           missionProgress: progress,
-          ...(progress.allConfirmed ? { evolved: true, newAgeTier: 'junior_20s', newAgeTierLabel: '20대' } : {}),
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+        }),
+      })
+    },
+    onFinalExam: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          questions: Array.from({ length: 10 }, (_, i) => ({ id: `teen-fe-${i}`, text: `복습 문제 ${i + 1}`, choices: ['정답', '오답1', '오답2'] })),
+          examToken: 'tok-teen-final-exam',
+          attemptNumber: 1,
+          passScore: 100,
+        }),
+      })
+    },
+    onFinalExamSubmit: async (route) => {
+      const body = route.request().postDataJSON() as { answers?: number[] }
+      const passed = (body.answers ?? []).every((a) => a === 0)
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          passed,
+          score: passed ? 100 : 0,
+          results: [],
+          message: passed ? '종합 최종 시험 합격이에요! 100점(모두 정답)을 받았어요. 정말 대단해요!' : '아쉽지만 불합격이에요.',
+          attemptNumber: 1,
+          blocked: !passed,
+          retakeExamToken: null,
+          wrongQuestions: [],
+          // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선):
+          // 합격해도 이 응답만으로는 아직 진화하지 않는다 — ageTier는
+          // 아직 teen 그대로, nextAgeTier만 junior_20s를 가리킨다.
+          missionProgress: passed ? { ...missionProgressFor(), finalExamPassed: true } : missionProgressFor(),
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+          requiresConfirmation: passed,
+          isMasterExam: false,
+        }),
+      })
+    },
+    onConfirmEvolution: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          evolved: true,
+          newAgeTier: 'junior_20s',
+          newAgeTierLabel: '20대',
+          newAgeTierStageLabel: '청년',
+          missionProgress: junior20sMissionProgress,
+          message: '축하합니다! 청년 단계로 성장했어요! 🎉',
         }),
       })
     },
@@ -3823,15 +3991,34 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
   await expect(page.getByTestId('teen-direct-step-label')).toContainText('10번째 문제 · 직접 입력하기 — 직업 핵심 지식')
   await teachKnowhow(5)
 
-  // 10문제를 모두 마치면 20대(junior_20s)로 진화한다.
+  // 지시서(전 연령대 종합 최종 시험 시스템): 10문제를 다 마쳐도 레벨업만
+  // 으로는 진화하지 않는다 — "종합 최종 시험 보기" 진입 블록이 뜨고,
+  // 시험에 합격해야만 20대(junior_20s)로 진화한다.
+  await expect(page.getByTestId('teen-staged-flow-complete')).toBeVisible()
+  await expect(page.getByTestId('evolution-banner')).not.toBeVisible()
+  await page.getByTestId('open-final-exam-button').click()
+
+  await expect(page.getByTestId('final-exam-step')).toBeVisible()
+  await expect(page.getByTestId('final-exam-question-9')).toBeVisible()
+  for (let i = 0; i < 10; i++) {
+    await page.getByTestId(`final-exam-choice-${i}-0`).click()
+  }
+  await page.getByTestId('final-exam-submit-button').click()
+  await expect(page.getByTestId('final-exam-passed')).toBeVisible()
+  await page.getByTestId('confirm-evolution-button').click()
+
+  // 종합 최종 시험에 합격해야 비로소 20대(junior_20s)로 진화한다.
   await expect(page.getByTestId('evolution-banner')).toBeVisible()
   await expect(page.getByTestId('evolution-banner')).toContainText('청년')
 
   // teen의 10단계가 끝났다고 이전 진행도가 새 단계에 남아있지 않고,
-  // 다음 미션 총량이 junior_20s 기준(20)으로 정확히 갱신된다 — 진화
-  // 자체는 패널을 닫지 않으므로(식사/알바 이벤트와 다름), 일단 닫고
-  // 다시 열어야 missions GET이 새 연령대로 다시 불려 갱신된다.
-  await page.getByRole('button', { name: '닫기' }).click()
+  // 다음 미션 총량이 junior_20s 기준(20)으로 정확히 갱신된다.
+  //
+  // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): "다음
+  // 성장 단계로 이동하기"를 누르면 가르치기 시트가 자동으로 닫히므로
+  // (요청 ③④⑤: 모든 모달을 닫고 메인 화면으로 복귀), 더 이상 직접
+  // "닫기"를 누를 필요가 없다 — 패널은 이미 닫혀 있다.
+  await expect(page.getByRole('button', { name: '닫기' })).toHaveCount(0)
   await page.getByRole('button', { name: '가르치기' }).click()
   await expect(page.getByTestId('mission-progress-summary')).toContainText('20대 성장 미션 (0/20)')
 })
@@ -4003,4 +4190,323 @@ test('objective quiz choices render in a 2-column grid once there are 10+ option
 
   await expect(page.locator('[data-testid="objective-quiz-choices-1"] button')).toHaveCount(3)
   await expect(page.getByTestId('objective-quiz-choices-1')).not.toHaveClass(/sm:grid-cols-2/)
+})
+
+// 지시서(전 연령대 종합 최종 시험 시스템): junior_20s~veteran_40s(20~40대,
+// 고정 커리큘럼이 없는 "일반" 연령대)도 teen/toddler와 똑같이 미션을
+// 다 채운 뒤 레벨만으로 자동 진화하지 않고, 종합 최종 시험에 합격해야만
+// 진화한다 — 버그 신고(10대 미션 완료 후 시험 버튼이 안 뜨고 "레벨만
+// 채우면 진화해요!"만 보임)의 재발 방지 회귀 테스트를 junior_20s로도
+// 검증한다(두리로 교차 검증).
+test('a generic (non-staged) tier like junior_20s also gates evolution behind the final exam, not level alone', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let saveCount = 0
+  let knowhowConfirmed = 0
+  const KNOWHOW_REQUIRED = 1 // 테스트 단순화를 위해 1개만 요구하도록 모의
+  const missionProgressFor = () => ({
+    ageTier: 'junior_20s',
+    ageTierLabel: '20대',
+    byType: {
+      objective: { type: 'objective', confirmed: 0, required: 0, complete: true },
+      subjective: { type: 'subjective', confirmed: 0, required: 0, complete: true },
+      knowhow: { type: 'knowhow', confirmed: knowhowConfirmed, required: KNOWHOW_REQUIRED, complete: knowhowConfirmed >= KNOWHOW_REQUIRED },
+      card_game: { type: 'card_game', confirmed: 0, required: 0, complete: true },
+      sequence_order: { type: 'sequence_order', confirmed: 0, required: 0, complete: true },
+      categorize: { type: 'categorize', confirmed: 0, required: 0, complete: true },
+    },
+    confirmedTotal: knowhowConfirmed,
+    requiredTotal: KNOWHOW_REQUIRED,
+    allConfirmed: knowhowConfirmed >= KNOWHOW_REQUIRED,
+    nextAgeTier: 'career_30s',
+    nextAgeTierLabel: '30대',
+    finalExamPassed: false,
+  })
+  const career30sMissionProgress = {
+    ageTier: 'career_30s',
+    ageTierLabel: '30대',
+    byType: {
+      objective: { type: 'objective', confirmed: 0, required: 0, complete: true },
+      subjective: { type: 'subjective', confirmed: 0, required: 0, complete: true },
+      knowhow: { type: 'knowhow', confirmed: 0, required: 0, complete: true },
+      card_game: { type: 'card_game', confirmed: 0, required: 0, complete: true },
+      sequence_order: { type: 'sequence_order', confirmed: 0, required: 0, complete: true },
+      categorize: { type: 'categorize', confirmed: 0, required: 0, complete: true },
+    },
+    confirmedTotal: 0,
+    requiredTotal: 30,
+    allConfirmed: false,
+    nextAgeTier: 'veteran_40s',
+    nextAgeTierLabel: '40대',
+    finalExamPassed: false,
+  }
+
+  await mockCharacterApi(page, {
+    characters: [{ id: 1, user_id: USER.id, companion_type: 'duri', stage: 'child', profession: 'accountant', age_tier: 'junior_20s', level: 10, created_at: new Date().toISOString() }],
+    onMissions: async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ missionProgress: missionProgressFor() }) })
+    },
+    onVerify: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          verification: { status: 'appropriate', explanation: 'ok', relevance: 'ok', issues: '', suggestion: '' },
+          verificationToken: 'tok-junior20s',
+          characterReply: '알려주셔서 고마워요!',
+          remaining: 9,
+          dailyTeachLimit: 10,
+        }),
+      })
+    },
+    onSave: async (route) => {
+      saveCount += 1
+      knowhowConfirmed = Math.min(knowhowConfirmed + 1, KNOWHOW_REQUIRED)
+      const progress = missionProgressFor()
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          entry: { id: saveCount, character_id: 1, profession: 'accountant', title: 'x', original_content: 'y', final_content: 'y', verification_status: 'appropriate', source: 'user_taught', created_at: new Date().toISOString() },
+          savedReply: '배웠어요!',
+          expAwarded: 10,
+          exp: saveCount * 10,
+          level: 10,
+          leveledUp: false,
+          missionProgress: progress,
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+        }),
+      })
+    },
+    onFinalExam: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          questions: [{ id: 'junior20s-fe-0', text: '복습 문제 1', choices: ['정답', '오답1', '오답2'] }],
+          examToken: 'tok-junior20s-final-exam',
+          attemptNumber: 1,
+          passScore: 100,
+        }),
+      })
+    },
+    onFinalExamSubmit: async (route) => {
+      const body = route.request().postDataJSON() as { answers?: number[] }
+      const passed = (body.answers ?? []).every((a) => a === 0)
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          passed,
+          score: passed ? 100 : 0,
+          results: [],
+          message: passed ? '종합 최종 시험 합격이에요! 100점(모두 정답)을 받았어요. 정말 대단해요!' : '아쉽지만 불합격이에요.',
+          attemptNumber: 1,
+          blocked: !passed,
+          retakeExamToken: null,
+          wrongQuestions: [],
+          missionProgress: passed ? { ...missionProgressFor(), finalExamPassed: true } : missionProgressFor(),
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+          requiresConfirmation: passed,
+          isMasterExam: false,
+        }),
+      })
+    },
+    onConfirmEvolution: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          evolved: true,
+          newAgeTier: 'career_30s',
+          newAgeTierLabel: '30대',
+          newAgeTierStageLabel: '중급 전문가',
+          missionProgress: career30sMissionProgress,
+          message: '축하합니다! 중급 전문가 단계로 성장했어요! 🎉',
+        }),
+      })
+    },
+  })
+
+  await page.goto('/grow')
+  await page.getByRole('button', { name: '가르치기' }).click()
+  await expect(page.getByTestId('mission-progress-summary')).toContainText('20대 성장 미션 (0/1)')
+
+  // 직접 입력 카드로 1개를 채운다 — junior_20s는 toddler/teen과 달리
+  // 고정 순서 커리큘럼이 없어 showDirectInputCards가 계속 열려 있다.
+  await page.getByPlaceholder('지식 제목').fill('지식 1')
+  await page.getByTestId('knowledge-content-textarea').fill('내용 1')
+  await page.getByRole('button', { name: 'AI검증하기' }).click()
+  await page.getByRole('button', { name: '저장' }).click()
+
+  // 미션을 다 채워도(1/1) 레벨만으로는 진화하지 않고, 시험 보기
+  // 진입점이 뜬다 — 입력 카드는 더 이상 보이지 않는다(genericTierComplete).
+  await expect(page.getByTestId('generic-tier-complete')).toBeVisible()
+  await expect(page.getByTestId('evolution-banner')).not.toBeVisible()
+  await expect(page.getByPlaceholder('지식 제목')).toHaveCount(0)
+
+  await page.getByTestId('open-final-exam-button').click()
+  await expect(page.getByTestId('final-exam-step')).toBeVisible()
+  await page.getByTestId('final-exam-choice-0-0').click()
+  await page.getByTestId('final-exam-submit-button').click()
+  await expect(page.getByTestId('final-exam-passed')).toBeVisible()
+  // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 합격
+  // 화면은 이제 성장 전/후 캐릭터 이미지를 나란히 보여준다.
+  await expect(page.getByTestId('evolution-before-portrait')).toHaveAttribute('src', /duri-junior-20s/)
+  await expect(page.getByTestId('evolution-after-portrait')).toHaveAttribute('src', /duri-career-30s/)
+  await page.getByTestId('confirm-evolution-button').click()
+
+  await expect(page.getByTestId('evolution-banner')).toBeVisible()
+  await expect(page.getByTestId('evolution-banner')).toContainText('중급 전문가')
+})
+
+// 지시서(60대 최종 시험 합격 시 기존 전문가·명장·명예 인증 시스템과
+// 연동): master_50s(50~60대)는 다음 연령대가 없는 마지막 단계라, 합격
+// 해도 evolution-banner(다음 단계로 진화)는 뜨지 않고, 대신 "마스터
+// (명장)로 인증되었다"는 트로피 메시지로 끝난다 — 이 저장소에는 별도의
+// 전문가 인증/명예 DB·배지 시스템이 없어, 가장 가까운 기존 개념인
+// AGE_TIER_STAGE_LABEL.master_50s('마스터')와 영구적으로 유지되는
+// final_exam_passed 플래그를 그대로 활용했다(PR 설명 참고). 또한
+// 합격한 뒤에는 재응시가 서버에서 거부되므로(중복 응시/중복 보상
+// 방지), 새로고침 후에도 입력 카드나 시험 버튼이 아니라 트로피만
+// 보여야 한다.
+test('passing the master_50s (60대) final exam shows a mastery trophy instead of an evolution banner, and blocks re-attempts', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let saveCount = 0
+  let knowhowConfirmed = 0
+  const KNOWHOW_REQUIRED = 1
+  let masterExamPassed = false
+  const missionProgressFor = () => ({
+    ageTier: 'master_50s',
+    ageTierLabel: '50~60대',
+    byType: {
+      objective: { type: 'objective', confirmed: 0, required: 0, complete: true },
+      subjective: { type: 'subjective', confirmed: 0, required: 0, complete: true },
+      knowhow: { type: 'knowhow', confirmed: knowhowConfirmed, required: KNOWHOW_REQUIRED, complete: knowhowConfirmed >= KNOWHOW_REQUIRED },
+      card_game: { type: 'card_game', confirmed: 0, required: 0, complete: true },
+      sequence_order: { type: 'sequence_order', confirmed: 0, required: 0, complete: true },
+      categorize: { type: 'categorize', confirmed: 0, required: 0, complete: true },
+    },
+    confirmedTotal: knowhowConfirmed,
+    requiredTotal: KNOWHOW_REQUIRED,
+    allConfirmed: knowhowConfirmed >= KNOWHOW_REQUIRED,
+    nextAgeTier: null,
+    nextAgeTierLabel: null,
+    finalExamPassed: masterExamPassed,
+  })
+
+  await mockCharacterApi(page, {
+    characters: [{ id: 1, user_id: USER.id, companion_type: 'nuri', stage: 'child', profession: 'accountant', age_tier: 'master_50s', level: 40, created_at: new Date().toISOString() }],
+    onMissions: async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ missionProgress: missionProgressFor() }) })
+    },
+    onVerify: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          verification: { status: 'appropriate', explanation: 'ok', relevance: 'ok', issues: '', suggestion: '' },
+          verificationToken: 'tok-master50s',
+          characterReply: '알려주셔서 고마워요!',
+          remaining: 9,
+          dailyTeachLimit: 10,
+        }),
+      })
+    },
+    onSave: async (route) => {
+      saveCount += 1
+      knowhowConfirmed = Math.min(knowhowConfirmed + 1, KNOWHOW_REQUIRED)
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          entry: { id: saveCount, character_id: 1, profession: 'accountant', title: 'x', original_content: 'y', final_content: 'y', verification_status: 'appropriate', source: 'user_taught', created_at: new Date().toISOString() },
+          savedReply: '배웠어요!',
+          expAwarded: 10,
+          exp: saveCount * 10,
+          level: 40,
+          leveledUp: false,
+          missionProgress: missionProgressFor(),
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+        }),
+      })
+    },
+    onFinalExam: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          questions: [{ id: 'master50s-fe-0', text: '복습 문제 1', choices: ['정답', '오답1', '오답2'] }],
+          examToken: 'tok-master50s-final-exam',
+          attemptNumber: 1,
+          passScore: 100,
+        }),
+      })
+    },
+    onFinalExamSubmit: async (route) => {
+      const body = route.request().postDataJSON() as { answers?: number[] }
+      const passed = (body.answers ?? []).every((a) => a === 0)
+      if (passed) masterExamPassed = true
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          passed,
+          score: passed ? 100 : 0,
+          results: [],
+          message: passed
+            ? '🏆 60대 최종 마스터 시험 합격이에요! 100점(모두 정답)을 받았어요. 마스터(명장)로 공식 인증되었습니다!'
+            : '아쉽지만 불합격이에요.',
+          attemptNumber: 1,
+          blocked: !passed,
+          retakeExamToken: null,
+          wrongQuestions: [],
+          missionProgress: missionProgressFor(),
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+          isMasterExam: true,
+        }),
+      })
+    },
+  })
+
+  await page.goto('/grow')
+  await page.getByRole('button', { name: '가르치기' }).click()
+
+  await page.getByPlaceholder('지식 제목').fill('지식 1')
+  await page.getByTestId('knowledge-content-textarea').fill('내용 1')
+  await page.getByRole('button', { name: 'AI검증하기' }).click()
+  await page.getByRole('button', { name: '저장' }).click()
+
+  await expect(page.getByTestId('generic-tier-complete')).toBeVisible()
+  await page.getByTestId('open-final-exam-button').click()
+  await expect(page.getByTestId('final-exam-step')).toBeVisible()
+  await page.getByTestId('final-exam-choice-0-0').click()
+  await page.getByTestId('final-exam-submit-button').click()
+  await expect(page.getByTestId('final-exam-passed')).toBeVisible()
+  await page.getByRole('button', { name: '확인' }).click()
+
+  // 다음 연령대가 없으므로 evolution-banner는 뜨지 않고, 트로피
+  // 메시지만 보인다.
+  await expect(page.getByTestId('evolution-banner')).not.toBeVisible()
+  await expect(page.getByTestId('generic-tier-master-passed')).toBeVisible()
+  await expect(page.getByTestId('generic-tier-master-passed')).toContainText('마스터(명장)로 인증')
+
+  // 새로고침(패널을 닫고 다시 열어 missions GET을 다시 트리거)해도
+  // 입력 카드나 시험 버튼이 아니라 트로피 상태가 그대로 유지된다.
+  await page.getByRole('button', { name: '닫기' }).click()
+  await page.getByRole('button', { name: '가르치기' }).click()
+  await expect(page.getByTestId('generic-tier-master-passed')).toBeVisible()
+  await expect(page.getByTestId('open-final-exam-button')).toHaveCount(0)
+  await expect(page.getByPlaceholder('지식 제목')).toHaveCount(0)
 })
