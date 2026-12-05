@@ -46,6 +46,12 @@ const EAT_DURATION_MS = 3500
 // 오른쪽 가장자리 근처에 있다.
 const WALK_START_LEFT_PERCENT = 42
 const WALK_END_LEFT_PERCENT = 80
+// 지시서(식사 장면 자연스럽게 개선): eating 단계에서 화면 정중앙에
+// 둥실 띄우던 것을, 식당 내부 배경(RESTAURANT_INTERIOR_SRC)에 실제로
+// 그려진 빈 식탁(화면 오른쪽 아래, 자리 세팅이 보이는 2인용 테이블)
+// 쪽으로 옮겨 "그 테이블에 앉아 먹는" 것처럼 보이게 한다.
+const EAT_LEFT_PERCENT = 70
+const EAT_BOTTOM_PERCENT = 14
 
 type HungryEventPhase = 'choosing' | 'walking' | 'eating'
 
@@ -118,7 +124,15 @@ export default function HungryEventModal({
       className="absolute inset-0 z-30 overflow-hidden rounded-2xl"
     >
       {/* 동네 배경(choosing/walking 단계) — 식당에 도착하면(eating)
-          식당 내부 이미지가 페이드인되어 "식당에 들어감"을 보여준다. */}
+          식당 내부 이미지로 바뀐다.
+          버그 수정(식사 완료 장면에서 마을 분수대 배경이 보이던 문제):
+          기존엔 transition-opacity duration-700으로 0.7초에 걸쳐
+          서서히 식당 내부로 페이드인했는데, eating 진입과 동시에
+          뜨는 "냠냠!" 문구·밥그릇 아이콘은 즉시 나타나는 반면 배경은
+          아직 대부분 마을(opacity가 0.7초 중 처음 150ms에 0.04 수준)
+          이라, 사용자 눈에는 "식사 완료 장면인데 마을 배경"으로
+          보였다 — 전환을 즉시 전환(순간 전환)으로 바꿔, eating이
+          되는 바로 그 프레임부터 식당 내부가 완전히 보이게 했다. */}
       <div
         aria-hidden
         className={`absolute inset-0 overflow-hidden ${
@@ -140,14 +154,15 @@ export default function HungryEventModal({
         <div
           aria-hidden
           data-testid="hungry-event-restaurant-bg"
-          className={`absolute inset-0 bg-cover bg-center transition-opacity duration-700 ${
-            eating ? 'opacity-100' : 'opacity-0'
-          }`}
+          className={`absolute inset-0 bg-cover bg-center ${eating ? 'opacity-100' : 'opacity-0'}`}
           style={{ backgroundImage: `url(${RESTAURANT_INTERIOR_SRC})` }}
         />
       </div>
-      {/* 어두운 오버레이 — 캐릭터·문구 가독성 확보 */}
-      <div aria-hidden className="absolute inset-0 bg-black/45" />
+      {/* 지시서(오버레이 완화): 배경이 거의 안 보일 정도로 어둡던
+          bg-black/45를 내려 식당 배경(테이블·조명)이 비쳐 보이게
+          하면서도, 문구 쪽은 아래 텍스트 자체에 drop-shadow를 줘서
+          가독성을 유지한다. */}
+      <div aria-hidden className="absolute inset-0 bg-black/20" />
 
       <button
         type="button"
@@ -177,23 +192,46 @@ export default function HungryEventModal({
               숨어버렸다 — 부모에 w-full을 추가해 고쳤다. 캐릭터가
               배경보다 항상 위에 보이도록 z-index도 명시한다. */}
           <div
-            className="absolute z-10 bottom-2 transition-[left] ease-in-out"
+            className="absolute z-10 transition-[left,bottom] ease-in-out"
             style={{
-              left: eating ? '50%' : phase === 'walking' ? `${WALK_END_LEFT_PERCENT}%` : `${WALK_START_LEFT_PERCENT}%`,
+              left: eating ? `${EAT_LEFT_PERCENT}%` : phase === 'walking' ? `${WALK_END_LEFT_PERCENT}%` : `${WALK_START_LEFT_PERCENT}%`,
+              bottom: eating ? `${EAT_BOTTOM_PERCENT}%` : '0.5rem',
               transitionDuration: eating ? '0ms' : `${WALK_DURATION_MS}ms`,
               transform: 'translateX(-50%)',
             }}
           >
+            {/* 지시서(바닥에 뜬 것처럼 보이지 않도록): 발밑 타원 그림자로
+                캐릭터가 바닥(식당 걷는 중엔 동네 바닥)을 딛고 서 있는
+                느낌을 준다 — 실제 좌표를 맞출 원근 렌더링은 없으므로,
+                가장 가벼운 방식(그림자)으로 "공중에 떠 있음"만 없앤다. */}
+            <div
+              aria-hidden
+              className="absolute bottom-0 left-1/2 h-3 w-20 -translate-x-1/2 translate-y-1/2 rounded-[50%] bg-black/35 blur-sm sm:h-4 sm:w-28"
+            />
             <div
               className={
                 !eating ? 'motion-safe:animate-[grow-hungry-walk-bounce_0.6s_ease-in-out_infinite]' : undefined
               }
             >
+              {/* 지시서(캐릭터 크기 확대: 기존 대비 약 3배, PC 기준
+                  240~300px): 기존 112px(h-28) 정사각 박스 안에
+                  object-contain으로 작게 쪼그라들어 있던 것을, 높이만
+                  지정하고(w-auto) object-contain은 안전장치로 남겨
+                  원본 비율 그대로 키운다.
+                  버그 수정(vh 기준 clamp가 모바일에서 버튼을 가리던
+                  문제): 처음엔 `clamp(160px,34vh,280px)`로 반응형을
+                  구현했는데, 이 모달은 뷰포트 전체가 아니라 GameStage
+                  카드 안에 떠 있어서(특히 모바일에서 카드 높이가
+                  디바이스 높이보다 훨씬 작다) vh 기준값이 카드보다 큰
+                  캐릭터를 만들어 위로 넘치고 "냠냠!" 문구·밥그릇
+                  아이콘이 카드 바깥(헤더 쪽)까지 번졌다 — 뷰포트가
+                  아닌 실제 카드 폭에 연동되는 반응형 breakpoint
+                  (sm/md/lg)로 바꿔 해결했다. */}
               <img
                 src={portraitSrc}
                 onError={handlePortraitError}
                 alt=""
-                className="h-28 w-28 object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.4)]"
+                className="h-36 w-auto object-contain drop-shadow-[0_10px_14px_rgba(0,0,0,0.45)] sm:h-48 md:h-64 lg:h-[260px] xl:h-[280px]"
               />
             </div>
             {eating && (
