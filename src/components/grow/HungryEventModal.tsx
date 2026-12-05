@@ -124,7 +124,15 @@ export default function HungryEventModal({
       className="absolute inset-0 z-30 overflow-hidden rounded-2xl"
     >
       {/* 동네 배경(choosing/walking 단계) — 식당에 도착하면(eating)
-          식당 내부 이미지가 페이드인되어 "식당에 들어감"을 보여준다. */}
+          식당 내부 이미지로 바뀐다.
+          버그 수정(식사 완료 장면에서 마을 분수대 배경이 보이던 문제):
+          기존엔 transition-opacity duration-700으로 0.7초에 걸쳐
+          서서히 식당 내부로 페이드인했는데, eating 진입과 동시에
+          뜨는 "냠냠!" 문구·밥그릇 아이콘은 즉시 나타나는 반면 배경은
+          아직 대부분 마을(opacity가 0.7초 중 처음 150ms에 0.04 수준)
+          이라, 사용자 눈에는 "식사 완료 장면인데 마을 배경"으로
+          보였다 — 전환을 즉시 전환(순간 전환)으로 바꿔, eating이
+          되는 바로 그 프레임부터 식당 내부가 완전히 보이게 했다. */}
       <div
         aria-hidden
         className={`absolute inset-0 overflow-hidden ${
@@ -146,9 +154,7 @@ export default function HungryEventModal({
         <div
           aria-hidden
           data-testid="hungry-event-restaurant-bg"
-          className={`absolute inset-0 bg-cover bg-center transition-opacity duration-700 ${
-            eating ? 'opacity-100' : 'opacity-0'
-          }`}
+          className={`absolute inset-0 bg-cover bg-center ${eating ? 'opacity-100' : 'opacity-0'}`}
           style={{ backgroundImage: `url(${RESTAURANT_INTERIOR_SRC})` }}
         />
       </div>
