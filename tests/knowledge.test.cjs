@@ -2265,6 +2265,98 @@ async function run() {
     t.assert(oneGood.body.focusPercent === 90, '3개 중 1개라도 적합하면 집중력은 떨어지지 않는다')
   }
 
+  // --- 지시서(긴급 수정: 전 연령대 학습 완료 후 레벨 부족으로 종합
+  // 최종 시험 및 성장 불가 문제): toddler→teen뿐 아니라 teen 이후
+  // 전환(여기서는 junior_20s→career_30s)에서도, 레벨이 다음 티어의
+  // 최소 레벨(career_30s=20)에 한참 못 미쳐도(level=11) 해당 티어의
+  // 필수 미션(junior_20s: objective7+subjective7+knowhow6=20)을 전부
+  // 채우고 종합 최종 시험에 합격하면 레벨과 무관하게 성장해야 한다 —
+  // maybeEvolveAgeTier의 levelSatisfied 게이트를 제거한 회귀 테스트.
+  {
+    mock.seedUser(25, { email: 'rohan@test.com' })
+    const rohanCookie = cookieHeaderFor(auth, 25, 0, 'rohan@test.com')
+    const rohanReq = (overrides = {}) => ({ headers: { cookie: rohanCookie }, query: {}, ...overrides })
+    await characterHandler(rohanReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+    await characterHandler(rohanReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'accountant' } }), mockRes())
+    const rohanNuri = mock.state.characters.find((c) => c.user_id === 25 && c.companion_type === 'nuri')
+    // career_30s의 AGE_TIER_MIN_LEVEL은 20이다 — 11로 고정해 레벨
+    // 부족 상태를 재현한다. junior_20s에 직접 핀을 박아, toddler→teen
+    // 첫 평가 로직을 거치지 않고 바로 junior_20s 미션 집계를 테스트한다.
+    rohanNuri.level = 11
+    rohanNuri.mission_unlocked_tier = 'junior_20s'
+
+    const now = new Date().toISOString()
+    const seedEntries = (type, count) => {
+      for (let i = 0; i < count; i++) {
+        mock.state.knowledgeEntries.push({
+          id: mock.state.nextKnowledgeEntryId++,
+          user_id: 25,
+          character_id: rohanNuri.id,
+          profession: 'accountant',
+          custom_profession_label: null,
+          title: `${type} ${i + 1}`,
+          original_content: '내용',
+          final_content: '내용',
+          verification_status: 'appropriate',
+          verification_explanation: 'ok',
+          client_request_id: `seed-${type}-${i}`,
+          source: 'user_taught',
+          mission_type: type,
+          age_tier_at_save: 'junior_20s',
+          knowledge_category: null,
+          created_at: now,
+        })
+      }
+    }
+    seedEntries('objective', 7)
+    seedEntries('subjective', 7)
+    seedEntries('knowhow', 6)
+
+    const rohanMissions = mockRes()
+    await characterHandler(rohanReq({ method: 'GET', query: { action: 'missions', companionType: 'nuri' } }), rohanMissions)
+    t.assert(
+      rohanMissions.body.missionProgress.allConfirmed === true,
+      'junior_20s 필수 미션(20개)을 전부 채우면 레벨(11)이 career_30s 최소 레벨(20)보다 낮아도 allConfirmed는 true다',
+    )
+
+    // junior_20s 단계의 객관식 선택지 개수는 7개다(OBJECTIVE_QUIZ_CHOICE_COUNT_BY_TIER
+    // .junior_20s=7) — 종합 최종 시험도 이 개수와 정확히 맞아야 Gemini
+    // 응답 검증을 통과한다.
+    geminiBehavior = {
+      kind: 'json',
+      result: Array.from({ length: 20 }, (_, i) => ({
+        text: `복습 문제 ${i + 1}`,
+        choices: Array.from({ length: 7 }, (_, c) => `보기 ${i}-${c}`),
+        correctIndex: 0,
+        explanation: '해설',
+      })),
+    }
+    const rohanExam = mockRes()
+    await characterHandler(rohanReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), rohanExam)
+    t.assert(rohanExam.statusCode === 200, '레벨이 부족해도(level=11 < 20) 미션을 다 채웠으면 종합 최종 시험을 받을 수 있다')
+
+    const rohanExamSubmit = mockRes()
+    await characterHandler(
+      rohanReq({
+        method: 'POST',
+        query: { action: 'final-exam-submit' },
+        body: { companionType: 'nuri', examToken: rohanExam.body.examToken, answers: rohanExam.body.questions.map(() => 0) },
+      }),
+      rohanExamSubmit,
+    )
+    t.assert(rohanExamSubmit.body.passed === true, '20문제 모두 정답을 고르면 합격한다')
+    t.assert(rohanExamSubmit.body.requiresConfirmation === true, 'career_30s로 성장 확인이 필요하다고 응답한다')
+
+    const rohanConfirm = mockRes()
+    await characterHandler(rohanReq({ method: 'POST', query: { action: 'confirm-evolution' }, body: { companionType: 'nuri' } }), rohanConfirm)
+    t.assert(
+      rohanConfirm.body.evolved === true && rohanConfirm.body.newAgeTier === 'career_30s',
+      '레벨(11)이 career_30s 최소 레벨(20)에 못 미쳐도 성장 확인을 호출하면 career_30s로 성장한다(레벨 게이트 완전 제거)',
+    )
+    t.assert(rohanNuri.mission_unlocked_tier === 'career_30s', 'DB에도 career_30s로 기록된다')
+    t.assert(rohanNuri.level === 11, '성장해도 레벨은 임의로 바뀌거나 초기화되지 않는다(레벨/XP 보호)')
+  }
+
   return t.summary()
 }
 
