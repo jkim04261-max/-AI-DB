@@ -352,8 +352,21 @@ export default function InteractionPanel({
   // missionProgress가 아직 null인 순간)에는 기존처럼 'direct' 기본값을
   // 그대로 쓴다.
   const missionProgressBlockedByError = (isToddlerStagedFlow || isTeenStagedFlow) && missionProgressError !== null && !missionProgress
+  // 지시서(전 연령대 종합 최종 시험 시스템): junior_20s~master_50s(20대~
+  // 50~60대)는 toddler/teen과 달리 고정 순서 커리큘럼이 없고 "직접
+  // 입력하기" 카드를 반복해서 채우는 평범한 흐름이다 — 이 네 연령대가
+  // 전부 끝나면(allConfirmed) 더 이상 입력 카드를 보여주지 않고 아래
+  // "종합 최종 시험 보기" 진입 블록으로 넘긴다(그 전까지는 이 블록이
+  // 아예 없어서 미션을 다 채운 뒤에도 입력 카드가 무한정 계속
+  // 보이던 버그 — 사용자가 신고한 "시험 버튼이 안 뜬다" 현상의
+  // 직접 원인 중 하나다).
+  const isGenericTier = !isToddlerStagedFlow && !isTeenStagedFlow
+  const genericTierComplete = isGenericTier && missionProgress?.allConfirmed === true
   const showDirectInputCards =
-    !missionProgressBlockedByError && (!isToddlerStagedFlow || isToddlerDirectStep) && (!isTeenStagedFlow || isTeenDirectStep)
+    !missionProgressBlockedByError &&
+    (!isToddlerStagedFlow || isToddlerDirectStep) &&
+    (!isTeenStagedFlow || isTeenDirectStep) &&
+    !genericTierComplete
 
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
@@ -766,17 +779,18 @@ export default function InteractionPanel({
             <p className="text-base font-bold text-indigo-200">
               {missionProgress.ageTierLabel} 성장 미션 ({missionProgress.confirmedTotal}/{missionProgress.requiredTotal})
             </p>
-            {missionProgress.allConfirmed && missionProgress.nextAgeTierLabel && (
-              <span className="text-sm font-bold text-emerald-300">
-                레벨만 채우면 {missionProgress.nextAgeTierLabel}로 진화해요!
-              </span>
-            )}
-            {/* master_50s(50~60대)는 다음 연령대가 없으므로, 여기서
-                allConfirmed가 되는 순간이 곧 "60대 최종 마스터 시험"
-                통과다 — 별도 DB 플래그 없이 기존 미션 집계만으로 판정. */}
-            {missionProgress.allConfirmed && missionProgress.ageTier === 'master_50s' && (
+            {/* 지시서(전 연령대 종합 최종 시험 시스템): "레벨만 채우면
+                진화해요!"는 레벨업만으로 자동 진화하는 것처럼 보여
+                오해를 샀다(실제로 10대 이상은 시험 없이 진화하지
+                않는다) — 미션을 다 채웠는데 아직 시험 전이면, 아래
+                "종합 최종 시험 보기" 진입 블록이 그 자리를 대신하므로
+                여기서는 안내 문구를 띄우지 않는다. master_50s(60대
+                최종 마스터 시험)만, 실제로 합격한 뒤에(allConfirmed
+                만으로가 아니라 finalExamPassed로 판정) 트로피를
+                보여준다. */}
+            {missionProgress.allConfirmed && missionProgress.ageTier === 'master_50s' && missionProgress.finalExamPassed && (
               <span data-testid="master-exam-passed" className="text-sm font-bold text-amber-300">
-                🏆 최종 마스터 시험을 통과했어요!
+                🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!
               </span>
             )}
           </div>
@@ -1077,8 +1091,18 @@ export default function InteractionPanel({
             // 최종 시험 자체는 지식 저장이 아니라(onKnowledgeSaved를
             // 부르지 않는다) 식사/알바 3회 로테이션 카운터를 건드리지
             // 않는다 — 진화만 반영한다.
+            //
+            // 지시서(전 연령대 종합 최종 시험 시스템): 예전엔 toddler
+            // 전용이라 "10대로 성장했어요"를 그대로 박아뒀다 — 이제
+            // 모든 연령대가 같은 모달을 쓰므로, 방금 돌아온 progress
+            // (진화 후 티어)로 어디로 성장했는지 동적으로 알린다.
+            // nextAgeTier가 없으면(master_50s) 더 올라갈 데가 없다는
+            // 뜻이라 "진화" 대신 "마스터 인증" 문구를 쓴다.
             setMissionProgress(progress)
-            pushLine('character', '종합 최종 시험 합격! 10대로 성장했어요. 🎉')
+            const celebrationText = progress?.nextAgeTier
+              ? `종합 최종 시험 합격! ${progress.ageTierLabel}로 성장했어요. 🎉`
+              : '🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!'
+            pushLine('character', celebrationText)
             flashPose('happy', 2500)
           }}
           onOpenPassMarket={() => {
@@ -1151,11 +1175,57 @@ export default function InteractionPanel({
           {categorizeGameError && <p className="text-base font-bold text-rose-300">{categorizeGameError}</p>}
         </div>
       )}
+      {/* 지시서(전 연령대 종합 최종 시험 시스템): teen도 toddler와 같은
+          "다 마쳤으면 시험 보기" 진입점이 필요하다 — 전에는 이 자리가
+          문구만 보여주고 끝나(버튼 없음), 10문제를 다 채워도 시험을 볼
+          방법이 없었다("레벨만 채우면 진화해요!" 안내만 보이던 신고
+          현상의 직접 원인). */}
       {isTeenStagedFlow && teenStep === 'complete' && (
-        <p data-testid="teen-staged-flow-complete" className="text-base font-bold text-emerald-300">
-          오늘 학습을 모두 마쳤어요! 🎉
-        </p>
+        <div data-testid="teen-staged-flow-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
+          <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
+          <p className="text-sm font-semibold text-emerald-200/70">
+            지금까지 배운 내용으로 종합 최종 시험에 합격하면 {missionProgress?.nextAgeTierLabel}로 성장할 수 있어요.
+          </p>
+          <button
+            type="button"
+            data-testid="open-final-exam-button"
+            onClick={() => setFinalExamOpen(true)}
+            className="self-start rounded-xl border-2 border-emerald-300/60 bg-gradient-to-b from-emerald-400/40 to-emerald-600/30 px-5 py-3 text-base font-extrabold text-emerald-100 shadow-[0_3px_0_rgba(16,185,129,0.4)]"
+          >
+            📝 종합 최종 시험 보기
+          </button>
+        </div>
       )}
+      {/* 지시서(전 연령대 종합 최종 시험 시스템): junior_20s~master_50s
+          (20대~50~60대)는 toddler/teen 같은 고정 순서 흐름이 없어 이
+          진입점 자체가 아예 없었다 — allConfirmed가 돼도 입력 카드만
+          무한히 보이고(showDirectInputCards가 위에서 이미 꺼졌으니
+          아무것도 안 보이는 빈 화면이 됐을 것) 시험 버튼이 없었다.
+          master_50s(60대)는 다음 연령대가 없는 마지막 단계라, 이미
+          합격했다면(finalExamPassed) 버튼 대신 트로피만 보여준다
+          (재응시 자체도 서버가 거부한다 — 중복 응시/중복 보상 방지). */}
+      {genericTierComplete &&
+        (missionProgress?.finalExamPassed ? (
+          <div data-testid="generic-tier-master-passed" className="flex flex-col gap-2 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4">
+            <p className="text-base font-bold text-amber-200">🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!</p>
+          </div>
+        ) : (
+          <div data-testid="generic-tier-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
+            <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
+            <p className="text-sm font-semibold text-emerald-200/70">
+              지금까지 배운 내용으로 종합 최종 시험에 합격하면{' '}
+              {missionProgress?.nextAgeTierLabel ? `${missionProgress.nextAgeTierLabel}로 성장할 수 있어요.` : '60대 최종 마스터로 인증받을 수 있어요.'}
+            </p>
+            <button
+              type="button"
+              data-testid="open-final-exam-button"
+              onClick={() => setFinalExamOpen(true)}
+              className="self-start rounded-xl border-2 border-emerald-300/60 bg-gradient-to-b from-emerald-400/40 to-emerald-600/30 px-5 py-3 text-base font-extrabold text-emerald-100 shadow-[0_3px_0_rgba(16,185,129,0.4)]"
+            >
+              📝 종합 최종 시험 보기
+            </button>
+          </div>
+        ))}
 
       {/* 미션 ①②③⑦⑩ 직접 입력하기 — 타이핑 비중이 제일 작은, 자유 입력
           경로. toddler 단계에서는 직접입력 하위 단계(①)일 때만, teen

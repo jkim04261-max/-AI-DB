@@ -571,7 +571,19 @@ function sql(strings, ...values) {
   if (has(text, 'UPDATE characters', 'SET mission_unlocked_tier =')) {
     const [tier, characterId, userId] = values
     const row = state.characters.find((c) => c.id === characterId && c.user_id === userId)
-    if (row) row.mission_unlocked_tier = tier
+    if (row) {
+      row.mission_unlocked_tier = tier
+      // 지시서(전 연령대 종합 최종 시험 시스템): 티어를 실제로 전진시킨
+      // 경우(advance)의 실제 SQL 문자열에는 final_exam_attempts = 0,
+      // final_exam_passed = false 리터럴 절도 같이 붙는다(api/_lib/
+      // characterMissions.ts의 maybeEvolveAgeTier 참고) — 다음 티어의
+      // 시험을 다시 봐야 하므로, 이전 티어에서 썼던 시도 횟수와 합격
+      // 플래그를 여기서 같이 지워야 한다. "hold"(레벨만 올라 그대로
+      // 머무는 경우)는 이 문(advance)과 별개 분기라 이 매처를 타지
+      // 않는다.
+      row.final_exam_attempts = 0
+      row.final_exam_passed = false
+    }
     return Promise.resolve({ rows: [] })
   }
 

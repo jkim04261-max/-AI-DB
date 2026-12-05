@@ -1133,10 +1133,12 @@ async function run() {
     t.assert(tenthTeenMission.body.evolved === false, '레벨(5)이 junior_20s 기준(10)에 못 미쳐 아직 진화하지 않는다')
     t.assert(kateNuri.mission_unlocked_tier === 'teen', '미션은 끝났지만 레벨이 부족해 teen에 고정된 채다')
 
-    // 6) 미션은 이미 다 끝났는데 레벨만 모자란 경우 — 순수 XP 액션만으로도
-    // "그 즉시" 진화가 완성돼야 한다(save-knowledge 한 번이 아니어도 같은
-    // 판정을 공유한다는 뜻). teen의 10회로 당일 하루 제한을 이미 다
-    // 썼으므로, 다시 날짜를 넘긴다.
+    // 6) 지시서(전 연령대 종합 최종 시험 시스템): 레벨이 채워져도(그리고
+    // 미션도 이미 끝났어도) 종합 최종 시험에 합격하기 전까지는 teen→
+    // junior_20s로 진화하지 않는다 — toddler→teen과 똑같은 실제
+    // 게이트다("레벨만 채우면 진화해요!" 안내만 보이고 실제로는
+    // 진화하지 않던 버그의 재발 방지 회귀 테스트). teen의 10회로 당일
+    // 하루 제한을 이미 다 썼으므로, 다시 날짜를 넘긴다.
     mock.setFakeDate('2026-03-04')
     kateNuri.level = 10
     kateNuri.exp = 4500
@@ -1162,9 +1164,33 @@ async function run() {
       }),
       levelOnlySave,
     )
-    t.assert(levelOnlySave.body.evolved === true, '미션은 이미 끝나 있었으므로 레벨만 채워지면(퀴즈든 지식 저장이든) 그 즉시 진화한다')
-    t.assert(levelOnlySave.body.newAgeTier === 'junior_20s', '다음 연령대는 junior_20s다')
-    t.assert(levelOnlySave.body.savedReply?.includes('청년 단계로 성장했어요'), 'junior_20s 진화 문구에는 그 단계의 스테이지 라벨("청년")이 쓰인다')
+    t.assert(levelOnlySave.body.evolved === false, '레벨과 미션이 둘 다 채워져도 종합 최종 시험에 합격하기 전까지는 진화하지 않는다(레벨업만으로 자동 진화 금지)')
+    t.assert(kateNuri.mission_unlocked_tier === 'teen', '시험 전까지는 teen에 그대로 고정된다')
+
+    // 6-1) teen의 10개 학습 기록을 1:1로 복습하는 종합 최종 시험에
+    // 합격하면 그제서야 junior_20s로 진화한다 — toddler→teen과 완전히
+    // 같은 메커니즘을 teen→junior_20s에도 그대로 재사용한다.
+    geminiBehavior = { kind: 'json', result: buildFinalExamMock(10, 5) }
+    const teenExamRes = mockRes()
+    await characterHandler(kateReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), teenExamRes)
+    t.assert(teenExamRes.statusCode === 200, 'teen도 10문제를 모두 채우면 종합 최종 시험을 받을 수 있다')
+    t.assert(teenExamRes.body.questions.length === 10, 'teen 시험 문제는 저장한 지식을 1:1로 복습하므로 정확히 10문제다')
+    const teenExamSubmit = mockRes()
+    await characterHandler(
+      kateReq({
+        method: 'POST',
+        query: { action: 'final-exam-submit' },
+        body: { companionType: 'nuri', examToken: teenExamRes.body.examToken, answers: teenExamRes.body.questions.map(() => 0) },
+      }),
+      teenExamSubmit,
+    )
+    t.assert(teenExamSubmit.body.passed === true, '10문제 모두 정답(0번 보기)을 고르면 합격한다')
+    t.assert(teenExamSubmit.body.evolved === true, '종합 최종 시험에 합격해야 비로소 진화한다')
+    t.assert(teenExamSubmit.body.newAgeTier === 'junior_20s', '다음 연령대는 junior_20s다')
+    t.assert(teenExamSubmit.body.message?.includes('청년 단계로 성장했어요'), 'junior_20s 진화 문구에는 그 단계의 스테이지 라벨("청년")이 쓰인다')
+    t.assert(kateNuri.mission_unlocked_tier === 'junior_20s', 'DB에도 junior_20s로 기록된다')
+    t.assert(kateNuri.final_exam_passed === false, '진화 직후 final_exam_passed는 다시 false로 리셋된다(다음 티어 시험을 또 봐야 함)')
+    t.assert(kateNuri.final_exam_attempts === 0, '진화 직후 final_exam_attempts도 0으로 리셋된다')
   }
 
   // --- PR #65: 자유 직업 입력("숲해설가") + 지식 카드 10종 분류 +

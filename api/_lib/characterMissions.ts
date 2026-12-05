@@ -39,6 +39,15 @@ export interface MissionProgress {
   allConfirmed: boolean
   nextAgeTier: AgeTier | null
   nextAgeTierLabel: string | null
+  // 지시서(전 연령대 종합 최종 시험 시스템): 이 tier의 종합 최종 시험에
+  // 이미 합격했는지 — characters.final_exam_passed를 그대로 실어
+  // 보낸다. nextAgeTier가 있는 티어는 합격 즉시 maybeEvolveAgeTier가
+  // 다음 티어로 진화시키면서 이 값을 다시 false로 되돌리므로(그 다음
+  // 티어의 시험을 다시 봐야 함), 사실상 "이 화면을 보는 순간 이미
+  // 합격해 있다"는 일은 nextAgeTier가 없는 마지막 티어(master_50s,
+  // 60대 최종 마스터 시험)에서만 관찰된다 — 그 경우 화면은 시험
+  // 버튼 대신 합격 트로피를 보여준다.
+  finalExamPassed: boolean
 }
 
 // 현재(또는 지정한) 연령대에서, 유형별로 몇 개를 확정했는지 센다.
@@ -57,6 +66,7 @@ export async function getMissionProgress(
   characterId: number,
   tier: AgeTier,
   resetAt: string | null = null,
+  finalExamPassed: boolean = false,
 ): Promise<MissionProgress> {
   const result = await sql<{ mission_type: MissionType; count: number }>`
     SELECT mission_type, COUNT(*)::int AS count
@@ -93,6 +103,7 @@ export async function getMissionProgress(
     allConfirmed: MISSION_TYPES.every((type) => byType[type].complete),
     nextAgeTier: next,
     nextAgeTierLabel: next ? AGE_TIER_LABEL[next] : null,
+    finalExamPassed,
   }
 }
 
@@ -157,6 +168,11 @@ export async function maybeEvolveAgeTier(
     `
   }
 
+  // 지시서(전 연령대 종합 최종 시험 시스템): toddler→teen만 보던
+  // finalExamPassed 게이트를 모든 전환에 적용한다 — 루프 안에서 매번
+  // 소비(cleared)해야, 한 번의 시험 합격이 그 뒤로도 영원히 "합격한
+  // 것"으로 남아 다음 티어까지 덩달아 건너뛰는 일이 없다.
+  let examPassedForCurrentTier = finalExamPassed
   let evolved = false
   let newTier: AgeTier | null = null
   for (;;) {
@@ -167,17 +183,21 @@ export async function maybeEvolveAgeTier(
     if (!levelSatisfied) break
     const progress = await getMissionProgress(userId, characterId, tier, resetAt)
     if (!progress.allConfirmed) break
-    if (tier === 'toddler' && !finalExamPassed) break
+    if (!examPassedForCurrentTier) break
     await sql`
-      UPDATE characters SET mission_unlocked_tier = ${next}
+      UPDATE characters SET mission_unlocked_tier = ${next}, final_exam_attempts = 0, final_exam_passed = false
       WHERE id = ${characterId} AND user_id = ${userId}
     `
     tier = next
     evolved = true
     newTier = next
+    // 다음 루프 반복(한 번의 큰 XP 지급으로 레벨이 여러 단계를 한꺼번에
+    // 건너뛴 경우)은 이 새 티어의 시험을 아직 안 봤으므로 다시 false —
+    // 그 티어 차례에서 다시 멈춘다.
+    examPassedForCurrentTier = false
   }
 
-  const missionProgress = await getMissionProgress(userId, characterId, tier, resetAt)
+  const missionProgress = await getMissionProgress(userId, characterId, tier, resetAt, examPassedForCurrentTier)
   return {
     evolved,
     newAgeTier: newTier,

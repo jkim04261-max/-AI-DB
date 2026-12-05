@@ -64,6 +64,7 @@ import {
   isFinalExamPassBlockedForTier,
   MISSIONS_REQUIRED_TOTAL_BY_TIER,
   MISSIONS_REQUIRED_PER_TYPE_BY_TIER,
+  nextAgeTier,
 } from './_lib/characterAge'
 import { effectiveAgeTier, getMissionProgress, maybeEvolveAgeTier } from './_lib/characterMissions'
 
@@ -409,7 +410,7 @@ async function handleGetMissions(req: VercelRequest, res: VercelResponse, userId
       return
     }
 
-    const progress = await getMissionProgress(userId, character.id, effectiveAgeTier(character), character.reset_at)
+    const progress = await getMissionProgress(userId, character.id, effectiveAgeTier(character), character.reset_at, character.final_exam_passed)
     res.status(200).json({ missionProgress: progress })
   } catch (err) {
     console.error('[api/character] unexpected error on missions', err)
@@ -1671,7 +1672,7 @@ async function handleSubmitObjectiveQuiz(req: VercelRequest, res: VercelResponse
         WHERE character_id = ${character.id} AND client_request_id = ${`${normalizedRequestId}:0`}
       `
       if (existing.rows[0]) {
-        const progress = await getMissionProgress(userId, character.id, effectiveAgeTier(character), character.reset_at)
+        const progress = await getMissionProgress(userId, character.id, effectiveAgeTier(character), character.reset_at, character.final_exam_passed)
         res.status(200).json({
           allCorrect: true,
           results,
@@ -1770,9 +1771,15 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
       return
     }
 
+    // 지시서(전 연령대 종합 최종 시험 시스템): toddler 전용이던 제한을
+    // 없애고 6개 연령대(toddler~master_50s) 전부에서 종합 최종 시험을
+    // 볼 수 있게 한다 — nextAgeTier가 있는 5개는 "합격하면 다음
+    // 연령대로", nextAgeTier가 없는 마지막(master_50s, 50~60대)은
+    // "합격하면 60대 최종 마스터 시험 통과"로 끝난다(아래 통과 후
+    // 재응시 차단 참고).
     const tier = effectiveAgeTier(character)
-    if (tier !== 'toddler') {
-      res.status(400).json({ error: '종합 최종 시험은 8~9세 단계에서만 볼 수 있어요.' })
+    if (!nextAgeTier(tier) && character.final_exam_passed) {
+      res.status(400).json({ error: '이미 최종 마스터 시험에 합격했어요. 더 이상 볼 시험이 없어요.' })
       return
     }
     if (character.final_exam_attempts >= 2) {
@@ -1780,7 +1787,7 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
       return
     }
 
-    const progress = await getMissionProgress(userId, character.id, tier, character.reset_at)
+    const progress = await getMissionProgress(userId, character.id, tier, character.reset_at, character.final_exam_passed)
     if (!progress.allConfirmed) {
       res.status(400).json({ error: `${MISSIONS_REQUIRED_TOTAL_BY_TIER[tier]}개 학습을 모두 끝내야 종합 최종 시험을 볼 수 있어요.` })
       return
@@ -1826,6 +1833,7 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
       userId,
       characterId: character.id,
       companionType: String(companionType),
+      tier,
       questions,
     })
 
@@ -1890,8 +1898,16 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
     }
 
     const tier = effectiveAgeTier(character)
-    if (tier !== 'toddler') {
-      res.status(400).json({ error: '종합 최종 시험은 8~9세 단계에서만 볼 수 있어요.' })
+    // 지시서(중복 응시/중복 보상 방지): 토큰을 받은 뒤 이 캐릭터가 이미
+    // 다른 경로(재시험, 패스권 구매 등)로 진화해버려 지금 티어가 토큰
+    // 발급 당시와 다르면 거부한다 — 그렇지 않으면 지나간 티어의 합격
+    // 처리가 다음(아직 안 치른) 티어에 잘못 적용될 수 있다.
+    if (tokenPayload.tier !== tier) {
+      res.status(400).json({ error: '이미 처리된 시험이에요. 다시 받아주세요.' })
+      return
+    }
+    if (!nextAgeTier(tier) && character.final_exam_passed) {
+      res.status(400).json({ error: '이미 최종 마스터 시험에 합격했어요. 더 이상 볼 시험이 없어요.' })
       return
     }
     if (character.final_exam_attempts >= 2) {
@@ -1916,7 +1932,17 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
     if (passed) {
       await sql`UPDATE characters SET final_exam_passed = true WHERE id = ${character.id} AND user_id = ${userId}`
       const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.level, character.mission_unlocked_tier, true, character.reset_at)
-      const message = buildFinalExamResultMessage(true, score, character.final_exam_attempts + 1, evolveResult.newAgeTierStageLabel)
+      // 지시서(60대 최종 시험 합격 시 기존 전문가·명장·명예 인증 시스템과
+      // 연동): 이 저장소에는 별도의 "전문가 인증/명예" DB·배지 시스템이
+      // 없다 — 가장 가까운 기존 개념인 AGE_TIER_STAGE_LABEL.master_50s
+      // ('마스터')과, 합격 즉시 영구적으로 유지되는 final_exam_passed
+      // 플래그(이 티어는 다음이 없어 evolve로 소비되지 않는다)를 그대로
+      // 활용해 "마스터(명장) 인증" 문구로 연결한다. 전용 포인트·뱃지·
+      // 랭킹이 필요하면 별도 기능으로 설계해야 한다(최종 보고서에 명시).
+      const isMasterExam = !nextAgeTier(tier)
+      const message = isMasterExam
+        ? `🏆 60대 최종 마스터 시험 합격이에요! ${score}점(모두 정답)을 받았어요. ${AGE_TIER_STAGE_LABEL.master_50s}(명장)로 공식 인증되었습니다!`
+        : buildFinalExamResultMessage(true, score, character.final_exam_attempts + 1, evolveResult.newAgeTierStageLabel)
 
       res.status(200).json({
         passed: true,
@@ -1929,6 +1955,7 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
         evolved: evolveResult.evolved,
         newAgeTier: evolveResult.newAgeTier,
         newAgeTierLabel: evolveResult.newAgeTierLabel,
+        isMasterExam,
       })
       return
     }
@@ -1950,6 +1977,7 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
           userId,
           characterId: character.id,
           companionType: String(companionType),
+          tier,
           questions: wrongQuestionsFull,
         })
 
@@ -2041,11 +2069,10 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
       return
     }
 
-    const tier = effectiveAgeTier(character)
-    if (tier !== 'toddler') {
-      res.status(400).json({ error: '지금은 8~9세 단계에서만 다시 키울 수 있어요.' })
-      return
-    }
+    // 지시서(전 연령대 종합 최종 시험 시스템): "처음부터 다시 키우기"도
+    // 더 이상 8~9세 전용이 아니다 — 어느 연령대든 종합 최종 시험에
+    // 두 번 불합격하면 이 경로로 완전 초기화(level=1)할 수 있다(기존
+    // toddler용 소프트 리셋 semantics를 그대로 재사용).
     if (character.final_exam_attempts < 2) {
       res.status(400).json({ error: '최종 시험에 두 번 불합격한 뒤에만 다시 키울 수 있어요.' })
       return

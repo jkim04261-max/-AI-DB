@@ -60,4 +60,10 @@ export interface MissionProgress {
   allConfirmed: boolean
   nextAgeTier: AgeTier | null
   nextAgeTierLabel: string | null
+  // 지시서(전 연령대 종합 최종 시험 시스템): 이 연령대의 종합 최종
+  // 시험에 이미 합격했는지 — api/_lib/characterMissions.ts의 백엔드
+  // 사본과 반드시 같은 의미여야 한다(다음 연령대가 있는 티어는 합격
+  // 즉시 진화하면서 다시 false로 초기화되므로, 화면에서 true로 보이는
+  // 경우는 사실상 다음 연령대가 없는 마지막 티어(master_50s)뿐이다).
+  finalExamPassed: boolean
 }
