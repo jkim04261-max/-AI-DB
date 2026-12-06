@@ -25,19 +25,17 @@ const ERRAND_ANIMATION_MS = 900
 export default function ErrandEventModal({
   companionType,
   ageTier,
-  ageNumber,
   onAccept,
   onDecline,
 }: {
   companionType: CompanionType
   ageTier: AgeTier
-  ageNumber?: number
   onAccept: () => void
   onDecline: () => void
 }) {
   const { src: walkingSrc, onError: handleWalkingPortraitError } = useImageFallback(
-    walkingPortraitSrc(companionType, ageTier, ageNumber),
-    fullBodyPortraitSrc(companionType, ageTier, ageNumber),
+    walkingPortraitSrc(companionType, ageTier),
+    fullBodyPortraitSrc(companionType, ageTier),
   )
 
   const [departing, setDeparting] = useState(false)

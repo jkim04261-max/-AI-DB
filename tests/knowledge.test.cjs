@@ -2058,15 +2058,16 @@ async function run() {
   }
 
   // --- 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
-  // 수정안) PR 1: 연령별 필요 지식 개수가 대폭 확장됐다(8~9살=8(변경
-  // 없음, "기존 8세 콘텐츠 보존" 지시), 10대=17, 20대=30, 30대=46,
-  // 40대=62, 50~60대=94 — "기존 미니게임"/"깜짝 미니게임" 열은 이번
-  // PR 범위 밖이라 선택형/AI추천/직접작성 세 유형만 사양표대로 늘었고,
-  // master_50s는 아직 티어를 쪼개지 않아 60대 누적 기준을 쓴다)가
-  // characterAge.ts에 정확히 세팅되어 있는지 직접 확인한다. 단계별로
-  // 실제 지식을 전부 저장해보는 end-to-end 시뮬레이션은(특히 30~90개
-  // 저장) 비현실적으로 느려지므로, 순수 데이터 테이블을 직접 검증한다
-  // (teen=17까지는 위에서 이미 end-to-end로 검증됨).
+  // 수정안) PR 1, 50대/60대 독립 티어 분리: 연령별 필요 지식 개수가
+  // 대폭 확장됐다(8~9살=8(변경 없음, "기존 8세 콘텐츠 보존" 지시),
+  // 10대=17, 20대=30, 30대=46, 40대=62, 50대=78, 60대=94 — "기존
+  // 미니게임"/"깜짝 미니게임" 열은 이번 PR 범위 밖이라 선택형/AI추천/
+  // 직접작성 세 유형만 사양표대로 늘었고, 50대와 60대는 이제 독립된
+  // 티어로 각자의 사양표 값을 그대로 쓴다)가 characterAge.ts에
+  // 정확히 세팅되어 있는지 직접 확인한다. 단계별로 실제 지식을 전부
+  // 저장해보는 end-to-end 시뮬레이션은(특히 30~90개 저장) 비현실적으로
+  // 느려지므로, 순수 데이터 테이블을 직접 검증한다(teen=17까지는 위에서
+  // 이미 end-to-end로 검증됨).
   {
     const characterAge = bundle('api/_lib/characterAge.ts')
     const EXPECTED_TOTAL_BY_TIER = {
@@ -2075,7 +2076,8 @@ async function run() {
       junior_20s: 30,
       career_30s: 46,
       veteran_40s: 62,
-      master_50s: 94,
+      master_50s: 78,
+      master_60s: 94,
     }
     for (const [tier, expectedTotal] of Object.entries(EXPECTED_TOTAL_BY_TIER)) {
       t.assert(
@@ -2158,10 +2160,10 @@ async function run() {
         `${tier} 단계는 한 번에 예시 ${expectedCount}개를 받는다`,
       )
     }
-    // master_50s 안에서도 60대 이상(ageNumber>=60)은 8개로 한 번 더
-    // 늘어난다 — 기존 포트레이트 이미지의 50/60대 분기와 같은 기준.
-    t.assert(characterAge.selfStudyDraftCountForTier('master_50s', 59) === 7, '50대(59세)는 7개 그대로다')
-    t.assert(characterAge.selfStudyDraftCountForTier('master_50s', 60) === 8, '60세부터는 8개로 늘어난다')
+    // 지시서(50대/60대 독립 티어 분리): master_60s는 이제 독립된
+    // 티어이므로 ageNumber 없이 티어 키만으로 8개를 받는다.
+    t.assert(characterAge.selfStudyDraftCountForTier('master_50s') === 7, '50대는 7개다')
+    t.assert(characterAge.selfStudyDraftCountForTier('master_60s') === 8, '60대는 8개다')
   }
 
   // --- teen(10대, level 5) 캐릭터로 실제 study-generate를 호출해,

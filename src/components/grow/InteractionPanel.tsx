@@ -9,7 +9,7 @@ import {
   type StudyDraft,
 } from '../../context/GrowthContext'
 import { PROFESSION_LABEL, type ProfessionId } from '../../data/characterProfessions'
-import { AGE_TIER_LABEL, ageNumberForTier, selfStudyDraftCountForTier, type AgeTier } from '../../data/characterAge'
+import { AGE_TIER_LABEL, selfStudyDraftCountForTier, type AgeTier } from '../../data/characterAge'
 import { AGE_APPROPRIATE_TOPICS } from '../../data/ageAppropriateTopics'
 import { MISSION_TYPES, MISSION_TYPE_LABEL, MISSION_TYPE_ICON, type MissionType, type MissionProgress } from '../../data/characterMissions'
 import { KNOWLEDGE_CATEGORIES, KNOWLEDGE_CATEGORY_LABEL, KNOWLEDGE_CATEGORY_ICON, type KnowledgeCategory } from '../../data/knowledgeCategories'
@@ -134,7 +134,7 @@ export default function InteractionPanel({
   // 문구("한 번에 N개의 예시를 만들어줘요")에 쓸 값 — 실제 생성은
   // 항상 서버 응답(studyGenerate의 exampleCount/drafts)이 기준이고,
   // 이 값은 버튼을 누르기 전에 미리 몇 개가 나올지 보여주는 안내용이다.
-  const exampleCountForThisCharacter = selfStudyDraftCountForTier(characterAgeTier, ageNumberForTier(characterAgeTier, character.level))
+  const exampleCountForThisCharacter = selfStudyDraftCountForTier(characterAgeTier)
   // PR #65: profession==='custom'일 때는 PROFESSION_LABEL 대신 캐릭터가
   // 실제로 입력한 직업명을 보여준다 — 기존 49개 직업은 1바이트도 안 바뀜.
   const professionLabel = profession === 'custom' ? character.customProfessionLabel ?? PROFESSION_LABEL.custom : PROFESSION_LABEL[profession]
@@ -834,13 +834,14 @@ export default function InteractionPanel({
                 오해를 샀다(실제로 10대 이상은 시험 없이 진화하지
                 않는다) — 미션을 다 채웠는데 아직 시험 전이면, 아래
                 "종합 최종 시험 보기" 진입 블록이 그 자리를 대신하므로
-                여기서는 안내 문구를 띄우지 않는다. master_50s(60대
-                최종 마스터 시험)만, 실제로 합격한 뒤에(allConfirmed
-                만으로가 아니라 finalExamPassed로 판정) 트로피를
-                보여준다. */}
-            {missionProgress.allConfirmed && missionProgress.ageTier === 'master_50s' && missionProgress.finalExamPassed && (
+                여기서는 안내 문구를 띄우지 않는다. 지시서(50대/60대
+                독립 티어 분리): master_60s(60대, 다음 티어가 없는 진짜
+                마지막 단계)만 "명장" 트로피를 보여준다 — master_50s는
+                이제 더 이상 마지막 단계가 아니므로(60대로 성장이
+                남아있음) 이 트로피 문구를 보여주지 않는다. */}
+            {missionProgress.allConfirmed && missionProgress.ageTier === 'master_60s' && missionProgress.finalExamPassed && (
               <span data-testid="master-exam-passed" className="text-sm font-bold text-amber-300">
-                🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!
+                🏆 60대 최종 시험 합격! 명장AI로 인증되었어요!
               </span>
             )}
           </div>
@@ -1141,15 +1142,15 @@ export default function InteractionPanel({
             //
             // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선):
             // 시험 합격과 연령대 성장 확정을 분리한 뒤로는, nextAgeTier가
-            // 있는(=master_50s가 아닌) 티어는 이 시점에 아직 진화하지
-            // 않았다(모달 안의 EvolutionConfirmCard가 축하 메시지를
-            // 이미 보여주므로 채팅 줄을 또 띄우지 않는다) — 실제
-            // "성장했어요" 알림은 onEvolutionConfirmed에서만 보낸다.
-            // nextAgeTier가 없으면(master_50s) 이 시점에 이미 마스터
-            // 인증까지 끝난 상태라 바로 알린다.
+            // 있는 티어는 이 시점에 아직 진화하지 않았다(모달 안의
+            // EvolutionConfirmCard가 축하 메시지를 이미 보여주므로 채팅
+            // 줄을 또 띄우지 않는다) — 실제 "성장했어요" 알림은
+            // onEvolutionConfirmed에서만 보낸다. 지시서(50대/60대 독립
+            // 티어 분리): nextAgeTier가 없으면(이제는 master_60s) 이
+            // 시점에 이미 명장 인증까지 끝난 상태라 바로 알린다.
             setMissionProgress(progress)
             if (!progress?.nextAgeTier) {
-              pushLine('character', '🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!')
+              pushLine('character', '🏆 60대 최종 시험 합격! 명장AI로 인증되었어요!')
               flashPose('happy', 2500)
             }
           }}
@@ -1269,25 +1270,26 @@ export default function InteractionPanel({
           </button>
         </div>
       )}
-      {/* 지시서(전 연령대 종합 최종 시험 시스템): junior_20s~master_50s
-          (20대~50~60대)는 toddler/teen 같은 고정 순서 흐름이 없어 이
-          진입점 자체가 아예 없었다 — allConfirmed가 돼도 입력 카드만
-          무한히 보이고(showDirectInputCards가 위에서 이미 꺼졌으니
-          아무것도 안 보이는 빈 화면이 됐을 것) 시험 버튼이 없었다.
-          master_50s(60대)는 다음 연령대가 없는 마지막 단계라, 이미
-          합격했다면(finalExamPassed) 버튼 대신 트로피만 보여준다
-          (재응시 자체도 서버가 거부한다 — 중복 응시/중복 보상 방지). */}
+      {/* 지시서(전 연령대 종합 최종 시험 시스템, 50대/60대 독립 티어
+          분리): junior_20s~master_60s(20대~60대)는 toddler/teen 같은
+          고정 순서 흐름이 없어 이 진입점 자체가 아예 없었다 —
+          allConfirmed가 돼도 입력 카드만 무한히 보이고
+          (showDirectInputCards가 위에서 이미 꺼졌으니 아무것도 안
+          보이는 빈 화면이 됐을 것) 시험 버튼이 없었다. master_60s(60대)
+          는 다음 연령대가 없는 진짜 마지막 단계라, 이미 합격했다면
+          (finalExamPassed) 버튼 대신 트로피만 보여준다(재응시 자체도
+          서버가 거부한다 — 중복 응시/중복 보상 방지). */}
       {genericTierComplete && !pendingEvolutionConfirm &&
         (missionProgress?.finalExamPassed ? (
           <div data-testid="generic-tier-master-passed" className="flex flex-col gap-2 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4">
-            <p className="text-base font-bold text-amber-200">🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!</p>
+            <p className="text-base font-bold text-amber-200">🏆 60대 최종 시험 합격! 명장AI로 인증되었어요!</p>
           </div>
         ) : (
           <div data-testid="generic-tier-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
             <p className="text-base font-bold text-emerald-300">
               {missionProgress?.nextAgeTierLabel
                 ? '모든 학습을 완료했어요! 종합 최종 시험에 합격하면 다음 연령대로 성장할 수 있어요!'
-                : '모든 학습을 완료했어요! 종합 최종 시험에 합격하면 60대 최종 마스터로 인증받을 수 있어요!'}
+                : '모든 학습을 완료했어요! 종합 최종 시험에 합격하면 명장AI로 인증받을 수 있어요!'}
             </p>
             <button
               type="button"

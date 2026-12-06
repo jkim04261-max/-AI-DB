@@ -56,7 +56,6 @@ import {
   MISSION_TYPES,
   type MissionType,
   ageBlockedMessage,
-  ageNumberForTier,
   selfStudyDraftCountForTier,
   objectiveQuizChoiceCountForTier,
   scoreFinalExam,
@@ -855,7 +854,7 @@ async function handleGenerateStudy(req: VercelRequest, res: VercelResponse, user
     // selfStudyDraftCountForTier) — 1개씩 exampleCount번 호출하지 않고
     // 프롬프트에 "exampleCount개를 한 번에"라고 요청해 Gemini 호출은
     // 여전히 1번만 쓴다(지시서가 명시한 비용 절감 요구).
-    const exampleCount = selfStudyDraftCountForTier(characterAgeTier, ageNumberForTier(characterAgeTier, character.level))
+    const exampleCount = selfStudyDraftCountForTier(characterAgeTier)
 
     let studies
     try {
@@ -1549,7 +1548,7 @@ async function handleGetObjectiveQuiz(req: VercelRequest, res: VercelResponse, u
     // 게이트와 같은 신뢰 모델).
     const characterAgeTier = effectiveAgeTier(character)
     const objectiveQuizCount = MISSIONS_REQUIRED_PER_TYPE_BY_TIER[characterAgeTier].objective
-    const choiceCount = objectiveQuizChoiceCountForTier(characterAgeTier, ageNumberForTier(characterAgeTier, character.level))
+    const choiceCount = objectiveQuizChoiceCountForTier(characterAgeTier)
 
     let generated
     try {
@@ -1775,12 +1774,12 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
       return
     }
 
-    // 지시서(전 연령대 종합 최종 시험 시스템): toddler 전용이던 제한을
-    // 없애고 6개 연령대(toddler~master_50s) 전부에서 종합 최종 시험을
-    // 볼 수 있게 한다 — nextAgeTier가 있는 5개는 "합격하면 다음
-    // 연령대로", nextAgeTier가 없는 마지막(master_50s, 50~60대)은
-    // "합격하면 60대 최종 마스터 시험 통과"로 끝난다(아래 통과 후
-    // 재응시 차단 참고).
+    // 지시서(전 연령대 종합 최종 시험 시스템, 50대/60대 독립 티어
+    // 분리): toddler 전용이던 제한을 없애고 7개 연령대(toddler~
+    // master_60s) 전부에서 종합 최종 시험을 볼 수 있게 한다 —
+    // nextAgeTier가 있는 6개는 "합격하면 다음 연령대로", nextAgeTier가
+    // 없는 마지막(master_60s, 60대)은 "합격하면 명장AI 완성"으로
+    // 끝난다(아래 통과 후 재응시 차단 참고).
     const tier = effectiveAgeTier(character)
     if (!nextAgeTier(tier) && character.final_exam_passed) {
       res.status(400).json({ error: '이미 최종 마스터 시험에 합격했어요. 더 이상 볼 시험이 없어요.' })
@@ -1826,7 +1825,7 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
     const savedEntries = entriesResult.rows.slice(0, MISSIONS_REQUIRED_TOTAL_BY_TIER[tier]).map((r) => ({ title: r.title, content: r.final_content }))
 
     const questionCount = savedEntries.length
-    const choiceCount = objectiveQuizChoiceCountForTier(tier, ageNumberForTier(tier, character.level))
+    const choiceCount = objectiveQuizChoiceCountForTier(tier)
 
     let generated
     try {
@@ -1953,21 +1952,24 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
       // 단계로 이동하기"를 눌러 handleConfirmEvolution을 호출할 때만
       // 일어난다("나중에 성장하기"를 눌러도 합격 기록은 그대로 남아,
       // 새로고침·재로그인 후에도 다시 성장 확인 화면으로 들어갈 수
-      // 있다). master_50s(60대 최종 시험)는 다음 연령대가 없어 확인할
-      // "성장"이 없으므로 예외적으로 이 자리에서 즉시 마무리한다(지시서
-      // #3: "60대 최종 시험 → 전문가 인증 및 최종 성장 완료").
+      // 있다). 지시서(50대/60대 독립 티어 분리): nextAgeTier가 없는
+      // 티어(이제는 master_60s, 60대 최종 시험)는 다음 연령대가 없어
+      // 확인할 "성장"이 없으므로 예외적으로 이 자리에서 즉시 마무리한다
+      // (지시서: "60대 최종 시험 합격 후 명장AI 완성").
       const isMasterExam = !nextAgeTier(tier)
       if (isMasterExam) {
         const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.level, character.mission_unlocked_tier, true, character.reset_at)
         // 지시서(60대 최종 시험 합격 시 기존 전문가·명장·명예 인증
         // 시스템과 연동): 이 저장소에는 별도의 "전문가 인증/명예" DB·
         // 배지 시스템이 없다 — 가장 가까운 기존 개념인
-        // AGE_TIER_STAGE_LABEL.master_50s('마스터')과, 합격 즉시
+        // AGE_TIER_STAGE_LABEL.master_60s('명장')과, 합격 즉시
         // 영구적으로 유지되는 final_exam_passed 플래그(이 티어는 다음이
-        // 없어 evolve로 소비되지 않는다)를 그대로 활용해 "마스터(명장)
-        // 인증" 문구로 연결한다. 전용 포인트·뱃지·랭킹이 필요하면 별도
-        // 기능으로 설계해야 한다(최종 보고서에 명시).
-        const message = `🏆 60대 최종 마스터 시험 합격이에요! ${score}점(모두 정답)을 받았어요. ${AGE_TIER_STAGE_LABEL.master_50s}(명장)로 공식 인증되었습니다!`
+        // 없어 evolve로 소비되지 않는다)를 그대로 활용해 "명장AI 완성"
+        // 문구로 연결한다. 전용 포인트·뱃지·랭킹이 필요하면 별도 기능으로
+        // 설계해야 한다(최종 보고서에 명시). 이 명장 인증은 누리AI
+        // 플랫폼 내부 타이틀일 뿐, 실제 국가 자격증·공인 전문 자격과는
+        // 무관하다.
+        const message = `🏆 60대 최종 시험 합격이에요! ${score}점(모두 정답)을 받았어요. ${AGE_TIER_STAGE_LABEL.master_60s}AI로 공식 인증되었습니다!`
         res.status(200).json({
           passed: true,
           score,
@@ -2130,7 +2132,7 @@ async function handlePurchaseFinalExamPass(req: VercelRequest, res: VercelRespon
       res.status(400).json({ error: '지금은 8~9세 단계에서만 패스권을 구매할 수 있어요.' })
       return
     }
-    if (isFinalExamPassBlockedForTier(tier, ageNumberForTier(tier, character.level))) {
+    if (isFinalExamPassBlockedForTier(tier)) {
       res.status(400).json({ error: '이 단계는 패스권을 사용할 수 없어요.' })
       return
     }

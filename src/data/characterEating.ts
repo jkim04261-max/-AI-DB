@@ -34,6 +34,7 @@ export const EATING_PORTRAIT_SRC: Record<CompanionType, Record<AgeTier, string>>
     career_30s: nuriCareer30s,
     veteran_40s: nuriVeteran40s,
     master_50s: nuriMaster50s,
+    master_60s: nuriMaster60s,
   },
   duri: {
     toddler: duriToddler,
@@ -42,17 +43,10 @@ export const EATING_PORTRAIT_SRC: Record<CompanionType, Record<AgeTier, string>>
     career_30s: duriCareer30s,
     veteran_40s: duriVeteran40s,
     master_50s: duriMaster50s,
+    master_60s: duriMaster60s,
   },
 }
 
-const MASTER_TIER_60S_EATING_SRC: Record<CompanionType, string> = {
-  nuri: nuriMaster60s,
-  duri: duriMaster60s,
-}
-
-export function eatingPortraitSrc(companion: CompanionType, ageTier: AgeTier, ageNumber?: number): string {
-  if (ageTier === 'master_50s' && ageNumber !== undefined && ageNumber >= 60) {
-    return MASTER_TIER_60S_EATING_SRC[companion]
-  }
+export function eatingPortraitSrc(companion: CompanionType, ageTier: AgeTier): string {
   return EATING_PORTRAIT_SRC[companion][ageTier]
 }

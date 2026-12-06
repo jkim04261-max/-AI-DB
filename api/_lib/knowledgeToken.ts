@@ -9,7 +9,7 @@ const TOKEN_TTL_MS = 30 * 60 * 1000
 
 const VERIFICATION_STATUSES = new Set<string>(['appropriate', 'needs_revision', 'unverifiable'])
 const KNOWLEDGE_SOURCES = new Set<string>(['user_taught', 'ai_generated'])
-const AGE_TIER_VALUES = new Set<string>(['toddler', 'teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s'])
+const AGE_TIER_VALUES = new Set<string>(['toddler', 'teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s', 'master_60s'])
 
 export type KnowledgeSource = 'user_taught' | 'ai_generated'
 

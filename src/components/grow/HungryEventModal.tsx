@@ -59,7 +59,6 @@ export default function HungryEventModal({
   companionType,
   companionName,
   ageTier,
-  ageNumber,
   balanceWon,
   errorMessage,
   onFeed,
@@ -68,7 +67,6 @@ export default function HungryEventModal({
   companionType: CompanionType
   companionName: string
   ageTier: AgeTier
-  ageNumber?: number
   balanceWon: number | null
   errorMessage: string | null
   onFeed: () => void
@@ -78,12 +76,12 @@ export default function HungryEventModal({
   // 중에는 식사 포즈로 바꿔 보여준다 — 둘 다 에셋 로드 실패 시
   // GameStage.tsx와 같은 훅으로 조용히 평상시 전신 그림으로 되돌린다.
   const { src: walkingSrc, onError: handleWalkingPortraitError } = useImageFallback(
-    walkingPortraitSrc(companionType, ageTier, ageNumber),
-    fullBodyPortraitSrc(companionType, ageTier, ageNumber),
+    walkingPortraitSrc(companionType, ageTier),
+    fullBodyPortraitSrc(companionType, ageTier),
   )
   const { src: eatingSrc, onError: handleEatingPortraitError } = useImageFallback(
-    eatingPortraitSrc(companionType, ageTier, ageNumber),
-    fullBodyPortraitSrc(companionType, ageTier, ageNumber),
+    eatingPortraitSrc(companionType, ageTier),
+    fullBodyPortraitSrc(companionType, ageTier),
   )
 
   const [phase, setPhase] = useState<HungryEventPhase>('choosing')

@@ -58,6 +58,7 @@ const AGE_TIER_RING_CLASS: Record<AgeTier, string> = {
   career_30s: 'ring-emerald-600/80',
   veteran_40s: 'ring-indigo-700/80',
   master_50s: 'ring-yellow-400/90',
+  master_60s: 'ring-yellow-500/90',
 }
 
 // PR #52 후속: CSS 모드(마켓 배경)에서 캐릭터 자체의 크기를 연령대에 따라
@@ -71,6 +72,7 @@ const AGE_TIER_SCALE: Record<AgeTier, number> = {
   career_30s: 1,
   veteran_40s: 1,
   master_50s: 1.08,
+  master_60s: 1.08,
 }
 
 // PR #46: the "room" the character stands in. 두 가지 렌더링 모드가 있다:
@@ -163,11 +165,11 @@ export default function GameStage({
   // 'junior_20s'(기존 "기본 모습"과 같은 뜻으로 쓰던 단계)를 기본값으로
   // 쓴다.
   const outfitHasVisualOverride = Boolean(outfitId && OUTFIT_PALETTE_OVERRIDE[outfitId])
-  const idlePortraitSrc = fullBodyPortraitSrc(companionType, ageTier ?? 'junior_20s', ageNumber)
+  const idlePortraitSrc = fullBodyPortraitSrc(companionType, ageTier ?? 'junior_20s')
   const rawPortraitSrc = outfitHasVisualOverride
     ? null
     : pose === 'eating'
-      ? eatingPortraitSrc(companionType, ageTier ?? 'junior_20s', ageNumber)
+      ? eatingPortraitSrc(companionType, ageTier ?? 'junior_20s')
       : idlePortraitSrc
   // 지시서(밥 먹는 캐릭터 에셋 깨짐 방지): 식사 포즈 그림이 어떤
   // 이유로든 로드에 실패하면 평상시 전신 그림으로 조용히 되돌린다 —
