@@ -1119,10 +1119,7 @@ export default function InteractionPanel({
       )}
       {isToddlerStagedFlow && toddlerStep === 'complete' && !pendingEvolutionConfirm && (
         <div data-testid="toddler-staged-flow-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
-          <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
-          <p className="text-sm font-semibold text-emerald-200/70">
-            지금까지 배운 내용으로 종합 최종 시험을 보면 10대로 올라갈 수 있어요.
-          </p>
+          <p className="text-base font-bold text-emerald-300">모든 학습을 완료했어요! 종합 최종 시험에 합격하면 다음 연령대로 성장할 수 있어요!</p>
           <button
             type="button"
             data-testid="open-final-exam-button"
@@ -1261,10 +1258,7 @@ export default function InteractionPanel({
           현상의 직접 원인). */}
       {isTeenStagedFlow && teenStep === 'complete' && !pendingEvolutionConfirm && (
         <div data-testid="teen-staged-flow-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
-          <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
-          <p className="text-sm font-semibold text-emerald-200/70">
-            지금까지 배운 내용으로 종합 최종 시험에 합격하면 {missionProgress?.nextAgeTierLabel}로 성장할 수 있어요.
-          </p>
+          <p className="text-base font-bold text-emerald-300">모든 학습을 완료했어요! 종합 최종 시험에 합격하면 다음 연령대로 성장할 수 있어요!</p>
           <button
             type="button"
             data-testid="open-final-exam-button"
@@ -1290,10 +1284,10 @@ export default function InteractionPanel({
           </div>
         ) : (
           <div data-testid="generic-tier-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
-            <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
-            <p className="text-sm font-semibold text-emerald-200/70">
-              지금까지 배운 내용으로 종합 최종 시험에 합격하면{' '}
-              {missionProgress?.nextAgeTierLabel ? `${missionProgress.nextAgeTierLabel}로 성장할 수 있어요.` : '60대 최종 마스터로 인증받을 수 있어요.'}
+            <p className="text-base font-bold text-emerald-300">
+              {missionProgress?.nextAgeTierLabel
+                ? '모든 학습을 완료했어요! 종합 최종 시험에 합격하면 다음 연령대로 성장할 수 있어요!'
+                : '모든 학습을 완료했어요! 종합 최종 시험에 합격하면 60대 최종 마스터로 인증받을 수 있어요!'}
             </p>
             <button
               type="button"
