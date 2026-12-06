@@ -2474,8 +2474,8 @@ test('60대(8 examples) renders the study-draft cards in a 2-column grid to avoi
   await mockMe(page, { user: USER })
   await mockEmptyConversations(page)
   await mockCharacterApi(page, {
-    // master_50s + level:65 → ageNumberForTier('master_50s', 65) === 65
-    // (>=60) → selfStudyDraftCountForTier('master_50s', 65) === 8.
+    // level:65 → ageTierForLevel(65) === 'master_60s'(60대, 독립 티어) →
+    // selfStudyDraftCountForTier('master_60s') === 8.
     characters: [{ ...NURI_ACCOUNTANT, level: 65 }],
     onStudyGenerate: async (route) => {
       await route.fulfill({
@@ -2493,7 +2493,7 @@ test('60대(8 examples) renders the study-draft cards in a 2-column grid to avoi
           remaining: 2,
           dailyStudyLimit: 3,
           exampleCount: 8,
-          characterAgeTier: 'master_50s',
+          characterAgeTier: 'master_60s',
           focusPercent: 90,
         }),
       })
@@ -2502,7 +2502,7 @@ test('60대(8 examples) renders the study-draft cards in a 2-column grid to avoi
 
   await page.goto('/grow')
   await page.getByRole('button', { name: '가르치기' }).click()
-  await expect(page.getByTestId('ai-recommend-tier-count')).toHaveText('50~60대 단계에서는 한 번에 예시 8개를 만들어줘요.')
+  await expect(page.getByTestId('ai-recommend-tier-count')).toHaveText('60대 단계에서는 한 번에 예시 8개를 만들어줘요.')
 
   await page.getByRole('button', { name: '✨ 예시 만들어주기' }).click()
   await expect(page.locator('[data-testid="study-draft-cards"] button')).toHaveCount(8)
@@ -4459,7 +4459,7 @@ test('a generic (non-staged) tier like junior_20s also gates evolution behind th
 // 합격한 뒤에는 재응시가 서버에서 거부되므로(중복 응시/중복 보상
 // 방지), 새로고침 후에도 입력 카드나 시험 버튼이 아니라 트로피만
 // 보여야 한다.
-test('passing the master_50s (60대) final exam shows a mastery trophy instead of an evolution banner, and blocks re-attempts', async ({ page }) => {
+test('passing the master_60s (60대) final exam shows a mastery trophy instead of an evolution banner, and blocks re-attempts', async ({ page }) => {
   await failUnmockedApiCalls(page)
   await mockMe(page, { user: USER })
   await mockEmptyConversations(page)
@@ -4468,8 +4468,8 @@ test('passing the master_50s (60대) final exam shows a mastery trophy instead o
   const KNOWHOW_REQUIRED = 1
   let masterExamPassed = false
   const missionProgressFor = () => ({
-    ageTier: 'master_50s',
-    ageTierLabel: '50~60대',
+    ageTier: 'master_60s',
+    ageTierLabel: '60대',
     byType: {
       objective: { type: 'objective', confirmed: 0, required: 0, complete: true },
       subjective: { type: 'subjective', confirmed: 0, required: 0, complete: true },
@@ -4487,7 +4487,7 @@ test('passing the master_50s (60대) final exam shows a mastery trophy instead o
   })
 
   await mockCharacterApi(page, {
-    characters: [{ id: 1, user_id: USER.id, companion_type: 'nuri', stage: 'child', profession: 'accountant', age_tier: 'master_50s', level: 40, created_at: new Date().toISOString() }],
+    characters: [{ id: 1, user_id: USER.id, companion_type: 'nuri', stage: 'child', profession: 'accountant', age_tier: 'master_60s', level: 50, created_at: new Date().toISOString() }],
     onMissions: async (route) => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ missionProgress: missionProgressFor() }) })
     },
@@ -4497,7 +4497,7 @@ test('passing the master_50s (60대) final exam shows a mastery trophy instead o
         contentType: 'application/json',
         body: JSON.stringify({
           verification: { status: 'appropriate', explanation: 'ok', relevance: 'ok', issues: '', suggestion: '' },
-          verificationToken: 'tok-master50s',
+          verificationToken: 'tok-master60s',
           characterReply: '알려주셔서 고마워요!',
           remaining: 9,
           dailyTeachLimit: 10,
@@ -4515,7 +4515,7 @@ test('passing the master_50s (60대) final exam shows a mastery trophy instead o
           savedReply: '배웠어요!',
           expAwarded: 10,
           exp: saveCount * 10,
-          level: 40,
+          level: 50,
           leveledUp: false,
           missionProgress: missionProgressFor(),
           evolved: false,
@@ -4529,8 +4529,8 @@ test('passing the master_50s (60대) final exam shows a mastery trophy instead o
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          questions: [{ id: 'master50s-fe-0', text: '복습 문제 1', choices: ['정답', '오답1', '오답2'] }],
-          examToken: 'tok-master50s-final-exam',
+          questions: [{ id: 'master60s-fe-0', text: '복습 문제 1', choices: ['정답', '오답1', '오답2'] }],
+          examToken: 'tok-master60s-final-exam',
           attemptNumber: 1,
           passScore: 100,
         }),
@@ -4548,7 +4548,7 @@ test('passing the master_50s (60대) final exam shows a mastery trophy instead o
           score: passed ? 100 : 0,
           results: [],
           message: passed
-            ? '🏆 60대 최종 마스터 시험 합격이에요! 100점(모두 정답)을 받았어요. 마스터(명장)로 공식 인증되었습니다!'
+            ? '🏆 60대 최종 시험 합격이에요! 100점(모두 정답)을 받았어요. 명장AI로 공식 인증되었습니다!'
             : '아쉽지만 불합격이에요.',
           attemptNumber: 1,
           blocked: !passed,
@@ -4584,7 +4584,7 @@ test('passing the master_50s (60대) final exam shows a mastery trophy instead o
   // 메시지만 보인다.
   await expect(page.getByTestId('evolution-banner')).not.toBeVisible()
   await expect(page.getByTestId('generic-tier-master-passed')).toBeVisible()
-  await expect(page.getByTestId('generic-tier-master-passed')).toContainText('마스터(명장)로 인증')
+  await expect(page.getByTestId('generic-tier-master-passed')).toContainText('명장AI로 인증')
 
   // 새로고침(패널을 닫고 다시 열어 missions GET을 다시 트리거)해도
   // 입력 카드나 시험 버튼이 아니라 트로피 상태가 그대로 유지된다.
