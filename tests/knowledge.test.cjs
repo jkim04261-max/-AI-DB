@@ -1116,23 +1116,25 @@ async function run() {
     t.assert(
       teenMissions.body.missionProgress.ageTier === 'teen' &&
         teenMissions.body.missionProgress.confirmedTotal === 0 &&
-        teenMissions.body.missionProgress.requiredTotal === 10,
-      '지시서(누리AI 10대 성장 커리큘럼 개선): teen 단계는 toddler 때 저장을 재사용하지 않고 0/10(유형별 직접입력5+객관식2+카드맞추기1+순서맞추기1+분류하기1)부터 새로 시작한다',
+        teenMissions.body.missionProgress.requiredTotal === 17,
+      '지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안): teen 단계는 toddler 때 저장을 재사용하지 않고 0/17(직접입력7+객관식4+AI추천3+카드맞추기1+순서맞추기1+분류하기1)부터 새로 시작한다',
     )
 
-    // 5) 지시서(누리AI 10대 성장 커리큘럼 개선 및 학습 기능 복구): teen은
-    // 고정 커리큘럼(①②③⑦⑩직접입력=knowhow5, ④카드맞추기=card_game1,
-    // ⑤⑥객관식=objective2, ⑧순서맞추기=sequence_order1,
-    // ⑨분류하기=categorize1, subjective는 0)으로 10개를 요구한다.
-    // 지금까지 이미 지식 검증을 여러 번 썼으므로(하루 10회 제한,
-    // toddler 8문제 완료로 2026-03-02도 이미 6회 소비), 이 구간에서
-    // 더 쓰기 전에 또 한 번 날짜를 넘겨 리셋한다 — 하루 제한 자체를
-    // 테스트하는 게 아니라 진화 로직을 테스트하는 구간이므로
-    // teachOnce(5)/(7~8)의 1회성 제한 소비 테스트(요청 2번)와는 무관
-    // 하다. teachCardGame은 위(toddler card_game 단계)에서 이미
-    // 정의했으므로 재사용한다. toddler 구간이 n=112(knowhow 3번째)까지,
-    // 종합 최종 시험 합격까지 requestId를 썼으므로, 여기서는 n=11부터
-    // 시작해도 겹치지 않는다.
+    // 5) 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+    // 수정안) PR 1: teen은 고정 커리큘럼(직접입력=knowhow7,
+    // 객관식=objective4, AI추천=subjective3, 카드맞추기=card_game1,
+    // 순서맞추기=sequence_order1, 분류하기=categorize1)으로 17개를
+    // 요구한다(기존 10개에서 확장). 지금까지 이미 지식 검증을 여러 번
+    // 썼으므로(하루 10회 제한, toddler 8문제 완료로 2026-03-02도 이미
+    // 6회 소비), 이 구간에서 더 쓰기 전에 또 한 번 날짜를 넘겨 리셋한다
+    // — 하루 제한 자체를 테스트하는 게 아니라 진화 로직을 테스트하는
+    // 구간이므로 teachOnce(5)/(7~8)의 1회성 제한 소비 테스트(요청
+    // 2번)와는 무관하다. teachCardGame은 위(toddler card_game 단계)
+    // 에서 이미 정의했으므로 재사용한다. toddler 구간이 n=112(knowhow
+    // 3번째)까지, 종합 최종 시험 합격까지 requestId를 썼으므로, 여기서는
+    // n=11부터 시작해도 겹치지 않는다. 하루 지식 검증 10회 제한에
+    // 걸리지 않도록(17개 중 지식-검증형은 knowhow7+objective4+
+    // subjective3=14개) 중간에 한 번 더 날짜를 넘긴다.
     mock.setFakeDate('2026-03-03')
     await teachOnce(11, 'knowhow')
     await teachOnce(12, 'knowhow')
@@ -1143,9 +1145,26 @@ async function run() {
     await teachOnce(17, 'knowhow')
     await teachOnce(18, 'sequence_order')
     await teachOnce(19, 'categorize')
-    const tenthTeenMission = await teachOnce(20, 'knowhow')
-    t.assert(tenthTeenMission.body.missionProgress.allConfirmed === true, 'teen 단계 10미션(직접입력5+객관식2+카드맞추기1+순서맞추기1+분류하기1)도 모두 채웠다')
-    t.assert(tenthTeenMission.body.evolved === false, '레벨(5)이 junior_20s 기준(10)에 못 미쳐 아직 진화하지 않는다')
+    await teachOnce(20, 'knowhow')
+    const tenthTeenMission = mockRes()
+    await characterHandler(kateReq({ method: 'GET', query: { action: 'missions', companionType: 'nuri' } }), tenthTeenMission)
+    t.assert(
+      tenthTeenMission.body.missionProgress.confirmedTotal === 10 && tenthTeenMission.body.missionProgress.allConfirmed === false,
+      '기존 10단계(직접입력5+객관식2+미니게임3)를 채워도 늘어난 17개 요구치에는 아직 못 미쳐 allConfirmed는 false다',
+    )
+    mock.setFakeDate('2026-03-04')
+    await teachOnce(21, 'knowhow')
+    await teachOnce(22, 'knowhow')
+    await teachOnce(23, 'objective')
+    await teachOnce(24, 'objective')
+    await teachOnce(25, 'subjective')
+    await teachOnce(26, 'subjective')
+    const seventeenthTeenMission = await teachOnce(27, 'subjective')
+    t.assert(
+      seventeenthTeenMission.body.missionProgress.allConfirmed === true,
+      '지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안): teen 단계 17미션(직접입력7+객관식4+AI추천3+카드맞추기1+순서맞추기1+분류하기1)을 모두 채웠다',
+    )
+    t.assert(seventeenthTeenMission.body.evolved === false, '레벨(5)이 junior_20s 기준(10)에 못 미쳐 아직 진화하지 않는다')
     t.assert(kateNuri.mission_unlocked_tier === 'teen', '미션은 끝났지만 레벨이 부족해 teen에 고정된 채다')
 
     // 6) 지시서(전 연령대 종합 최종 시험 시스템): 레벨이 채워져도(그리고
@@ -1185,11 +1204,11 @@ async function run() {
     // 6-1) teen의 10개 학습 기록을 1:1로 복습하는 종합 최종 시험에
     // 합격하면 그제서야 junior_20s로 진화한다 — toddler→teen과 완전히
     // 같은 메커니즘을 teen→junior_20s에도 그대로 재사용한다.
-    geminiBehavior = { kind: 'json', result: buildFinalExamMock(10, 5) }
+    geminiBehavior = { kind: 'json', result: buildFinalExamMock(17, 5) }
     const teenExamRes = mockRes()
     await characterHandler(kateReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), teenExamRes)
-    t.assert(teenExamRes.statusCode === 200, 'teen도 10문제를 모두 채우면 종합 최종 시험을 받을 수 있다')
-    t.assert(teenExamRes.body.questions.length === 10, 'teen 시험 문제는 저장한 지식을 1:1로 복습하므로 정확히 10문제다')
+    t.assert(teenExamRes.statusCode === 200, 'teen도 17문제를 모두 채우면 종합 최종 시험을 받을 수 있다')
+    t.assert(teenExamRes.body.questions.length === 17, 'teen 시험 문제는 저장한 지식을 1:1로 복습하므로 정확히 17문제다')
     const teenExamSubmit = mockRes()
     await characterHandler(
       kateReq({
@@ -1942,16 +1961,16 @@ async function run() {
     juniorNuri.level = 10
     juniorNuri.exp = 4500
 
-    // 지시서(8세 학습 총 8문제 제한 및 10대 강제 레벨업 로직 수정) 이후
-    // handleGetObjectiveQuiz는 세트 크기도 티어별 objective 요구치
-    // 그대로 쓴다 — junior_20s는 splitMissionsRequiredByType(20)의
-    // 균등분배로 objective=7(remainder가 앞쪽 2개 유형에 먼저 +1되는
-    // 규칙상 objective/subjective가 7, knowhow가 6)이라 문제도 7개다.
-    geminiBehavior = { kind: 'json', result: makeObjectiveQuizMock(7, 7, [0, 0, 0, 0, 0, 0, 0]) }
+    // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+    // 수정안) 이후 handleGetObjectiveQuiz는 세트 크기도 티어별
+    // objective 요구치 그대로 쓴다 — junior_20s의 objective 요구치는
+    // 5(선택형5/AI추천5/직접작성20)다. 선택지 개수(objectiveQuizChoiceCountForTier)
+    // 는 이번 지시서 범위 밖이라 그대로 7개다.
+    geminiBehavior = { kind: 'json', result: makeObjectiveQuizMock(5, 7, [0, 0, 0, 0, 0]) }
     const juniorQuizRes = mockRes()
     await characterHandler(juniorReq({ method: 'GET', query: { action: 'objective-quiz', companionType: 'nuri' } }), juniorQuizRes)
     t.assert(juniorQuizRes.statusCode === 200, '20대 캐릭터도 객관식 퀴즈를 받을 수 있다')
-    t.assert(juniorQuizRes.body.questions.length === 7, '20대(junior_20s) 단계는 objective 요구치(7)만큼 문제가 출제된다')
+    t.assert(juniorQuizRes.body.questions.length === 5, '20대(junior_20s) 단계는 objective 요구치(5)만큼 문제가 출제된다')
     t.assert(juniorQuizRes.body.questions.every((q) => q.choices.length === 7), '20대(junior_20s) 단계는 보기 7개가 출제된다')
   }
 
@@ -1974,15 +1993,15 @@ async function run() {
     teenNuri.level = 5
     teenNuri.exp = 1000
 
-    // 1) 지시서(누리AI 10대 성장 커리큘럼 개선): teen 캐릭터의 객관식
-    // 퀴즈 요구치가 3→2로 바뀌었다(⑤~⑥번, 전문지식·실무판단 세트).
+    // 1) 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+    // 수정안): teen 캐릭터의 객관식 퀴즈 요구치가 4개다(⑤⑥⑫⑬번).
     // 선택지는 그대로 toddler(3개)가 아니라 teen 기준 5개씩이다(연령대별
     // 선택지 개수, 이번 지시서 범위 밖).
-    geminiBehavior = { kind: 'json', result: makeObjectiveQuizMock(2, 5, [0, 1]) }
+    geminiBehavior = { kind: 'json', result: makeObjectiveQuizMock(4, 5, [0, 1, 0, 1]) }
     const teenQuizRes = mockRes()
     await characterHandler(teenReq({ method: 'GET', query: { action: 'objective-quiz', companionType: 'nuri' } }), teenQuizRes)
     t.assert(teenQuizRes.statusCode === 200, 'teen 캐릭터도 객관식 퀴즈를 받을 수 있다')
-    t.assert(Array.isArray(teenQuizRes.body.questions) && teenQuizRes.body.questions.length === 2, 'teen은 3문제가 아니라 2문제를 받는다')
+    t.assert(Array.isArray(teenQuizRes.body.questions) && teenQuizRes.body.questions.length === 4, 'teen은 객관식 요구치(4)만큼 문제를 받는다')
     t.assert(teenQuizRes.body.questions.every((q) => q.choices.length === 5), '10대(teen) 단계는 보기 5개가 출제된다')
 
     // 2) 직업을 아직 안 고른 캐릭터는 카드 맞추기 완료도 막힌다(다른
@@ -2038,21 +2057,25 @@ async function run() {
     )
   }
 
-  // --- 지시서(연령대별 스테이지 볼륨업): 연령대별 필요 지식 개수
-  // (8~9살=8, 10대=10, 20대=20, 30대=30, 40대=40, 50~60대=50)가
+  // --- 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+  // 수정안) PR 1: 연령별 필요 지식 개수가 대폭 확장됐다(8~9살=8(변경
+  // 없음, "기존 8세 콘텐츠 보존" 지시), 10대=17, 20대=30, 30대=46,
+  // 40대=62, 50~60대=94 — "기존 미니게임"/"깜짝 미니게임" 열은 이번
+  // PR 범위 밖이라 선택형/AI추천/직접작성 세 유형만 사양표대로 늘었고,
+  // master_50s는 아직 티어를 쪼개지 않아 60대 누적 기준을 쓴다)가
   // characterAge.ts에 정확히 세팅되어 있는지 직접 확인한다. 단계별로
-  // 실제 지식을 전부 저장해보는 end-to-end 시뮬레이션은(특히 30~50개
+  // 실제 지식을 전부 저장해보는 end-to-end 시뮬레이션은(특히 30~90개
   // 저장) 비현실적으로 느려지므로, 순수 데이터 테이블을 직접 검증한다
-  // (teen=10까지는 위에서 이미 end-to-end로 검증됨).
+  // (teen=17까지는 위에서 이미 end-to-end로 검증됨).
   {
     const characterAge = bundle('api/_lib/characterAge.ts')
     const EXPECTED_TOTAL_BY_TIER = {
       toddler: 8,
-      teen: 10,
-      junior_20s: 20,
-      career_30s: 30,
-      veteran_40s: 40,
-      master_50s: 50,
+      teen: 17,
+      junior_20s: 30,
+      career_30s: 46,
+      veteran_40s: 62,
+      master_50s: 94,
     }
     for (const [tier, expectedTotal] of Object.entries(EXPECTED_TOTAL_BY_TIER)) {
       t.assert(
@@ -2065,26 +2088,22 @@ async function run() {
         sum === expectedTotal,
         `${tier} 단계의 유형별 필요 개수 합도 정확히 ${expectedTotal}개다(현재 objective${perType.objective}+subjective${perType.subjective}+knowhow${perType.knowhow}+card_game${perType.card_game}+sequence_order${perType.sequence_order}+categorize${perType.categorize})`,
       )
-      // 지시서(누리AI 10대 성장 커리큘럼 개선 및 학습 기능 복구/8세
-      // 학습 커리큘럼 순서 강제 고정): teen과 toddler 둘 다 고정 순서
-      // 커리큘럼(teen: ①②③⑦⑩직접입력=knowhow5, ④카드맞추기=
-      // card_game1, ⑤⑥객관식=objective2, ⑧순서맞추기=sequence_order1,
-      // ⑨분류하기=categorize1; toddler: 1·2·6·8번직접입력=knowhow4,
-      // 4·5번객관식=objective2, 3번카드맞추기=card_game1, 7번신유형
-      // 미니게임=sequence_order1(categorize는 신유형 미니게임 자리가
-      // 하나뿐이라 0 — 사용자 확인))이라 subjective가 의도적으로 0이고
-      // 다른 티어와 모양이 다르다 — junior_20s 이상은 이 변경의 영향을
-      // 받지 않았는지(card_game/신유형 미니게임은 항상 0) 그대로
-      // 확인한다.
+      // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+      // 수정안): teen과 toddler 둘 다 고정 순서 커리큘럼(teen: 직접
+      // 입력=knowhow7, 객관식=objective4, AI추천=subjective3, 카드
+      // 맞추기=card_game1, 순서맞추기=sequence_order1, 분류하기=
+      // categorize1; toddler는 기존 콘텐츠 보존이라 변경 없음)을
+      // 요구한다 — junior_20s 이상은 card_game/신유형 미니게임이
+      // 여전히 0인지(이번 PR 범위 밖) 그대로 확인한다.
       if (tier === 'teen') {
         t.assert(
-          perType.knowhow === 5 &&
-            perType.objective === 2 &&
-            perType.subjective === 0 &&
+          perType.knowhow === 7 &&
+            perType.objective === 4 &&
+            perType.subjective === 3 &&
             perType.card_game === 1 &&
             perType.sequence_order === 1 &&
             perType.categorize === 1,
-          'teen 단계는 고정 커리큘럼(직접입력5+객관식2+카드맞추기1+순서맞추기1+분류하기1, subjective는 0)을 요구한다',
+          'teen 단계는 고정 커리큘럼(직접입력7+객관식4+AI추천3+카드맞추기1+순서맞추기1+분류하기1)을 요구한다',
         )
       } else if (tier === 'toddler') {
         t.assert(
@@ -2094,7 +2113,7 @@ async function run() {
             perType.card_game === 1 &&
             perType.sequence_order === 1 &&
             perType.categorize === 0,
-          'toddler 단계는 고정 커리큘럼(직접입력4+객관식2+카드맞추기1+순서맞추기1, subjective·categorize는 0)을 요구한다',
+          'toddler 단계는 기존 그대로 고정 커리큘럼(직접입력4+객관식2+카드맞추기1+순서맞추기1, subjective·categorize는 0)을 요구한다(이번 PR에서 보존)',
         )
       } else {
         t.assert(
@@ -2104,7 +2123,7 @@ async function run() {
             perType.card_game === 0 &&
             perType.sequence_order === 0 &&
             perType.categorize === 0,
-          `${tier} 단계는 세 유형(객관식/주관식/노하우) 모두 최소 1개 이상을 요구하고 card_game/신유형 미니게임은 0이다(toddler/teen 전용 커리큘럼의 영향을 받지 않는다)`,
+          `${tier} 단계는 세 유형(객관식/주관식/노하우) 모두 최소 1개 이상을 요구하고 card_game/신유형 미니게임은 0이다(이번 PR 범위 밖)`,
         )
       }
     }

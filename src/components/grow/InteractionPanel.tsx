@@ -306,7 +306,14 @@ export default function InteractionPanel({
   // 따로 저장하지 않음) 새로고침·재로그인 후에도 missionProgress만으로
   // 항상 정확한 단계로 복원된다.
   const isTeenStagedFlow = characterAgeTier === 'teen'
-  type TeenStep = 'direct' | 'multiple' | 'card_game' | 'sequence_order' | 'categorize' | 'complete'
+  // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안)
+  // PR 1: teen(10대)의 필수 미션이 10개(직접입력5+객관식2+미니게임3)
+  // 에서 17개(직접입력7+객관식4+AI추천3+미니게임3)로 늘었다 — 기존
+  // 10단계의 순서·구성은 그대로 두고(①~⑩이 바뀌면 이미 진행 중이던
+  // 사용자의 자리가 흔들린다), 그 뒤에 새 슬롯(direct×2, multiple×2,
+  // direct_subjective×3)을 이어 붙인다. direct_subjective는 "AI추천"
+  // 카테고리(mission_type='subjective') 전용 새 직접입력 단계다.
+  type TeenStep = 'direct' | 'direct_subjective' | 'multiple' | 'card_game' | 'sequence_order' | 'categorize' | 'complete'
   const TEEN_STEP_SEQUENCE: Exclude<TeenStep, 'complete'>[] = [
     'direct',
     'direct',
@@ -318,9 +325,17 @@ export default function InteractionPanel({
     'sequence_order',
     'categorize',
     'direct',
+    'direct',
+    'direct',
+    'multiple',
+    'multiple',
+    'direct_subjective',
+    'direct_subjective',
+    'direct_subjective',
   ]
   const TEEN_STEP_MISSION_TYPE: Record<Exclude<TeenStep, 'complete'>, MissionType> = {
     direct: 'knowhow',
+    direct_subjective: 'subjective',
     multiple: 'objective',
     card_game: 'card_game',
     sequence_order: 'sequence_order',
@@ -341,15 +356,32 @@ export default function InteractionPanel({
     return 'complete'
   })()
   const isTeenDirectStep = isTeenStagedFlow && teenStep === 'direct'
-  // 직접입력 단계(①②③⑦⑩)마다 주제가 다르므로(역사→목적→자격→노하우→
-  // 핵심지식), 지금이 knowhow의 몇 번째 확정인지(1~5)로 그 주제를
-  // 고른다 — TEEN_STEP_SEQUENCE에서 knowhow가 등장하는 순서와 정확히
-  // 같은 순서다.
-  const TEEN_DIRECT_TOPIC_LABELS = ['직업의 역사', '직업의 목적', '필요한 능력과 자격', '실무 경험과 노하우', '직업 핵심 지식']
+  // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안)
+  // PR 1: 새로 추가된 direct_subjective(AI추천 카테고리) 단계 — knowhow
+  // 와 같은 "직접 입력하기" 카드를 쓰지만, 저장 시 mission_type이
+  // subjective로 태깅된다(아래 setMissionType 분기 참고).
+  const isTeenDirectSubjectiveStep = isTeenStagedFlow && teenStep === 'direct_subjective'
+  // 직접입력 단계(①②③⑦⑩⑪⑫)마다 주제가 다르므로(역사→목적→자격→
+  // 노하우→핵심지식→심화 실무→전문 사례), 지금이 knowhow의 몇 번째
+  // 확정인지로 그 주제를 고른다 — TEEN_STEP_SEQUENCE에서 knowhow가
+  // 등장하는 순서와 정확히 같은 순서다. 새로 늘어난 2자리(⑪⑫)는
+  // 기존 5개 뒤에 이어 붙인다.
+  const TEEN_DIRECT_TOPIC_LABELS = [
+    '직업의 역사',
+    '직업의 목적',
+    '필요한 능력과 자격',
+    '실무 경험과 노하우',
+    '직업 핵심 지식',
+    '심화 실무 지식',
+    '전문 사례 연구',
+  ]
   const teenDirectTopicIndex = Math.min(Math.max((missionProgress?.byType.knowhow.confirmed ?? 0), 0), TEEN_DIRECT_TOPIC_LABELS.length - 1)
   const teenDirectTopicLabel = TEEN_DIRECT_TOPIC_LABELS[teenDirectTopicIndex]
-  // toddlerQuestionNumber와 같은 원리 — 지금이 10문제 중 몇 번째인지.
-  const teenQuestionNumber = Math.min((missionProgress?.confirmedTotal ?? 0) + 1, 10)
+  // direct_subjective(AI추천) 단계도 몇 번째인지 보여준다 — subjective
+  // 확정 개수를 그대로 쓴다(요구 개수 3개 모두 같은 라벨이라도 무방).
+  const teenDirectSubjectiveIndex = Math.max(missionProgress?.byType.subjective.confirmed ?? 0, 0)
+  // toddlerQuestionNumber와 같은 원리 — 지금이 17문제 중 몇 번째인지.
+  const teenQuestionNumber = Math.min((missionProgress?.confirmedTotal ?? 0) + 1, TEEN_STEP_SEQUENCE.length)
   // 선택지에서 고르기(칩)/직접 입력하기 카드를 보여줄지 — toddler는
   // 직접입력 하위 단계(①)에서만, teen은 직접입력 하위 단계(①·③·⑤)
   // 에서만.
@@ -383,7 +415,7 @@ export default function InteractionPanel({
     !missionProgressBlockedByError &&
     !pendingEvolutionConfirm &&
     (!isToddlerStagedFlow || isToddlerDirectStep) &&
-    (!isTeenStagedFlow || isTeenDirectStep) &&
+    (!isTeenStagedFlow || isTeenDirectStep || isTeenDirectSubjectiveStep) &&
     !genericTierComplete
 
   const [title, setTitle] = useState('')
@@ -394,7 +426,7 @@ export default function InteractionPanel({
   // 이어서 수정해도 바뀌지 않는다 — 예시를 고치는 것과 처음부터 직접
   // 쓰는 것을 구분하기 위해).
   const [missionType, setMissionType] = useState<MissionType | null>(null)
-  const markManualEdit = () => setMissionType((prev) => prev ?? 'knowhow')
+  const markManualEdit = () => setMissionType((prev) => prev ?? (isTeenDirectSubjectiveStep ? 'subjective' : 'knowhow'))
   // PR #65: 지식 카드 10종 분류(선택값) — missionType(입력 방식)과는
   // 독립된 축이라 별도 state로 관리한다. 안 골라도 저장은 그대로 된다.
   const [knowledgeCategory, setKnowledgeCategory] = useState<KnowledgeCategory | null>(null)
@@ -574,7 +606,7 @@ export default function InteractionPanel({
   const applyTopicSuggestion = (topic: { title: string; content: string }) => {
     setTitle(topic.title)
     setContent(topic.content)
-    setMissionType(isToddlerDirectStep || isTeenDirectStep ? 'knowhow' : 'objective')
+    setMissionType(isToddlerDirectStep || isTeenDirectStep ? 'knowhow' : isTeenDirectSubjectiveStep ? 'subjective' : 'objective')
     setVerification(null)
     setVerifiedSnapshot(null)
     setVerificationToken(null)
@@ -1287,6 +1319,8 @@ export default function InteractionPanel({
         {isTeenStagedFlow && (
           <p data-testid="teen-direct-step-label" className="text-sm font-bold text-cyan-300/80">
             {teenStep === 'direct' && `${teenQuestionNumber}번째 문제 · 직접 입력하기 — ${teenDirectTopicLabel}`}
+            {teenStep === 'direct_subjective' &&
+              `${teenQuestionNumber}번째 문제 · AI추천 지식 작성 (${teenDirectSubjectiveIndex + 1}/${missionProgress?.byType.subjective.required ?? 3})`}
           </p>
         )}
         {isToddlerStagedFlow && (

@@ -3646,7 +3646,7 @@ test('a failed missionProgress fetch shows an error with a retry button instead 
 // 10문제를 모두 마치면 junior_20s(20대)로 진화하고 다음 미션 총량이
 // 20으로 갱신되는지, 그 사이 끼어드는 식사/알바 이벤트 이후에도 정확한
 // 다음 단계로 복원되는지까지 끝까지 확인한다.
-test('completing the teen (10대) 10-step curriculum — direct×3(역사·목적·자격) → card-match → objective×2(전문지식·실무판단) → direct(노하우) → sequence-order → categorize → direct(핵심지식) — evolves to junior_20s (20대) and refreshes the next mission total to 20', async ({ page }, testInfo) => {
+test('completing the teen (10대) 17-step curriculum — direct×3(역사·목적·자격) → card-match → objective×2(전문지식·실무판단) → direct(노하우) → sequence-order → categorize → direct(핵심지식) → direct×2(심화 실무·전문 사례) → objective×2 → AI추천×3 — evolves to junior_20s (20대) and refreshes the next mission total to 30', async ({ page }, testInfo) => {
   // toddler(8문제)보다 단계가 2개 더 많고 알바/식사 이벤트가 두 번씩
   // 끼어들어(걷기 연출 타이머 포함) 기본 30초로는 간헐적으로 모자라다.
   testInfo.setTimeout(60_000)
@@ -3654,23 +3654,27 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
   await mockMe(page, { user: USER })
   await mockEmptyConversations(page)
   let saveCount = 0
-  const REQUIRED = { objective: 2, subjective: 0, knowhow: 5, card_game: 1, sequence_order: 1, categorize: 1 }
+  // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+  // 수정안) PR 1 이후 teen의 요구치는 17개(직접입력7+객관식4+
+  // AI추천3+미니게임3)다.
+  const REQUIRED = { objective: 4, subjective: 3, knowhow: 7, card_game: 1, sequence_order: 1, categorize: 1 }
   const confirmed = { objective: 0, subjective: 0, knowhow: 0, card_game: 0, sequence_order: 0, categorize: 0 }
   const missionProgressFor = () => ({
     ageTier: 'teen',
     ageTierLabel: '10대',
     byType: {
       objective: { type: 'objective', confirmed: confirmed.objective, required: REQUIRED.objective, complete: confirmed.objective >= REQUIRED.objective },
-      subjective: { type: 'subjective', confirmed: confirmed.subjective, required: REQUIRED.subjective, complete: true },
+      subjective: { type: 'subjective', confirmed: confirmed.subjective, required: REQUIRED.subjective, complete: confirmed.subjective >= REQUIRED.subjective },
       knowhow: { type: 'knowhow', confirmed: confirmed.knowhow, required: REQUIRED.knowhow, complete: confirmed.knowhow >= REQUIRED.knowhow },
       card_game: { type: 'card_game', confirmed: confirmed.card_game, required: REQUIRED.card_game, complete: confirmed.card_game >= REQUIRED.card_game },
       sequence_order: { type: 'sequence_order', confirmed: confirmed.sequence_order, required: REQUIRED.sequence_order, complete: confirmed.sequence_order >= REQUIRED.sequence_order },
       categorize: { type: 'categorize', confirmed: confirmed.categorize, required: REQUIRED.categorize, complete: confirmed.categorize >= REQUIRED.categorize },
     },
-    confirmedTotal: confirmed.objective + confirmed.knowhow + confirmed.card_game + confirmed.sequence_order + confirmed.categorize,
-    requiredTotal: 10,
+    confirmedTotal: confirmed.objective + confirmed.subjective + confirmed.knowhow + confirmed.card_game + confirmed.sequence_order + confirmed.categorize,
+    requiredTotal: 17,
     allConfirmed:
       confirmed.objective >= REQUIRED.objective &&
+      confirmed.subjective >= REQUIRED.subjective &&
       confirmed.knowhow >= REQUIRED.knowhow &&
       confirmed.card_game >= REQUIRED.card_game &&
       confirmed.sequence_order >= REQUIRED.sequence_order &&
@@ -3682,21 +3686,22 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
     // true가 된 뒤에만 일어난다(아래 onFinalExamSubmit 참고).
     finalExamPassed: false,
   })
-  // junior_20s(20대)는 이번 지시서 범위 밖이라 기존 균등분배 그대로다
-  // (characterAge.ts의 splitMissionsRequiredByType(20) = 7+7+6+0).
+  // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+  // 수정안) 이후 junior_20s(20대)의 요구치는 objective5+subjective5+
+  // knowhow20=30이다.
   const junior20sMissionProgress = {
     ageTier: 'junior_20s',
     ageTierLabel: '20대',
     byType: {
-      objective: { type: 'objective', confirmed: 0, required: 7, complete: false },
-      subjective: { type: 'subjective', confirmed: 0, required: 7, complete: false },
-      knowhow: { type: 'knowhow', confirmed: 0, required: 6, complete: false },
+      objective: { type: 'objective', confirmed: 0, required: 5, complete: false },
+      subjective: { type: 'subjective', confirmed: 0, required: 5, complete: false },
+      knowhow: { type: 'knowhow', confirmed: 0, required: 20, complete: false },
       card_game: { type: 'card_game', confirmed: 0, required: 0, complete: true },
       sequence_order: { type: 'sequence_order', confirmed: 0, required: 0, complete: true },
       categorize: { type: 'categorize', confirmed: 0, required: 0, complete: true },
     },
     confirmedTotal: 0,
-    requiredTotal: 20,
+    requiredTotal: 30,
     allConfirmed: false,
     nextAgeTier: 'career_30s',
     nextAgeTierLabel: '30대',
@@ -3754,7 +3759,7 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          questions: Array.from({ length: 10 }, (_, i) => ({ id: `teen-fe-${i}`, text: `복습 문제 ${i + 1}`, choices: ['정답', '오답1', '오답2'] })),
+          questions: Array.from({ length: 17 }, (_, i) => ({ id: `teen-fe-${i}`, text: `복습 문제 ${i + 1}`, choices: ['정답', '오답1', '오답2'] })),
           examToken: 'tok-teen-final-exam',
           attemptNumber: 1,
           passScore: 100,
@@ -3985,13 +3990,92 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
   await page.getByTestId('hungry-event-feed-button').click()
   await expect(page.getByTestId('hungry-event-modal')).toHaveCount(0, { timeout: 8000 })
 
-  // ⑩번: 직접입력(knowhow, 핵심지식) — 10문제를 완성시키는 마지막
-  // 저장이다. 패널을 다시 열어서 이어간다.
+  // ⑩번: 직접입력(knowhow, 핵심지식) — 기존 10단계의 마지막 저장이다.
+  // 패널을 다시 열어서 이어간다.
   await page.getByRole('button', { name: '가르치기' }).click()
   await expect(page.getByTestId('teen-direct-step-label')).toContainText('10번째 문제 · 직접 입력하기 — 직업 핵심 지식')
   await teachKnowhow(5)
 
-  // 지시서(전 연령대 종합 최종 시험 시스템): 10문제를 다 마쳐도 레벨업만
+  // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+  // 수정안) PR 1: 기존 10단계 뒤에 이어 붙인 새 7개 슬롯 — ⑪⑫
+  // 직접입력(심화 실무 지식·전문 사례 연구), ⑬~⑭ 객관식 2문제 세트,
+  // ⑮~⑰ AI추천(direct_subjective) 3개.
+  await expect(page.getByTestId('teen-direct-step-label')).toContainText('11번째 문제 · 직접 입력하기 — 심화 실무 지식')
+  await teachKnowhow(6)
+  await expect(page.getByTestId('teen-direct-step-label')).toContainText('12번째 문제 · 직접 입력하기 — 전문 사례 연구')
+  await teachKnowhow(7)
+
+  // ⑪⑫번 직접입력 저장이 "3회 저장" 로테이션과 겹쳐 알바/식사 이벤트가
+  // 한 번 이상 끼어들 수 있다 — 성공/실패 각각은 이미 위에서 검증했으니
+  // 여기서는 그냥 성공 처리로 돌려보내고 패널을 다시 연다(둘 다 안 뜰
+  // 때까지 반복).
+  for (let i = 0; i < 5; i++) {
+    if (await page.getByTestId('job-event-modal').isVisible().catch(() => false)) {
+      await answerJobEventQuiz(page, true)
+      await expect(page.getByTestId('job-event-success-message')).toBeVisible()
+      await page.getByTestId('job-event-return-button').click()
+      await expect(page.getByTestId('job-event-modal')).toHaveCount(0, { timeout: 8000 })
+      await page.getByRole('button', { name: '가르치기' }).click()
+      await page.waitForTimeout(300)
+      continue
+    }
+    if (await page.getByTestId('hungry-event-modal').isVisible().catch(() => false)) {
+      await page.getByTestId('hungry-event-feed-button').click()
+      await expect(page.getByTestId('hungry-event-modal')).toHaveCount(0, { timeout: 8000 })
+      await page.getByRole('button', { name: '가르치기' }).click()
+      await page.waitForTimeout(300)
+      continue
+    }
+    if (await page.getByTestId('objective-quiz-step').isVisible().catch(() => false)) break
+    await page.waitForTimeout(300)
+  }
+
+  await expect(page.getByTestId('objective-quiz-step')).toBeVisible()
+  await page.getByTestId('objective-quiz-choice-0-0').click()
+  await page.getByTestId('objective-quiz-choice-1-0').click()
+  await page.getByTestId('objective-quiz-submit-button').click()
+
+  const teachSubjective = async (n: number) => {
+    await page.getByPlaceholder('지식 제목').fill(`AI추천 ${n}`)
+    await page.getByTestId('knowledge-content-textarea').fill(`내용 ${n}`)
+    await page.getByRole('button', { name: 'AI검증하기' }).click()
+    await page.getByRole('button', { name: '저장' }).click()
+  }
+  // 저장 15회째(이 첫 AI추천 저장)가 "3회 저장" 로테이션과 또 겹쳐
+  // 식사 이벤트가 끼어든다 — 처리하고 패널을 다시 연다.
+  const dismissInterruptingEvent = async () => {
+    await page.waitForTimeout(400)
+    for (let i = 0; i < 3; i++) {
+      if (await page.getByTestId('job-event-modal').isVisible().catch(() => false)) {
+        await answerJobEventQuiz(page, true)
+        await expect(page.getByTestId('job-event-success-message')).toBeVisible()
+        await page.getByTestId('job-event-return-button').click()
+        await expect(page.getByTestId('job-event-modal')).toHaveCount(0, { timeout: 8000 })
+        await page.getByRole('button', { name: '가르치기' }).click()
+        await page.waitForTimeout(300)
+        continue
+      }
+      if (await page.getByTestId('hungry-event-modal').isVisible().catch(() => false)) {
+        await page.getByTestId('hungry-event-feed-button').click()
+        await expect(page.getByTestId('hungry-event-modal')).toHaveCount(0, { timeout: 8000 })
+        await page.getByRole('button', { name: '가르치기' }).click()
+        await page.waitForTimeout(300)
+        continue
+      }
+      break
+    }
+  }
+  await expect(page.getByTestId('teen-direct-step-label')).toContainText('15번째 문제 · AI추천 지식 작성 (1/3)')
+  await teachSubjective(1)
+  await dismissInterruptingEvent()
+  await expect(page.getByTestId('teen-direct-step-label')).toContainText('16번째 문제 · AI추천 지식 작성 (2/3)')
+  await teachSubjective(2)
+  await dismissInterruptingEvent()
+  await expect(page.getByTestId('teen-direct-step-label')).toContainText('17번째 문제 · AI추천 지식 작성 (3/3)')
+  await teachSubjective(3)
+  await dismissInterruptingEvent()
+
+  // 지시서(전 연령대 종합 최종 시험 시스템): 17문제를 다 마쳐도 레벨업만
   // 으로는 진화하지 않는다 — "종합 최종 시험 보기" 진입 블록이 뜨고,
   // 시험에 합격해야만 20대(junior_20s)로 진화한다.
   await expect(page.getByTestId('teen-staged-flow-complete')).toBeVisible()
@@ -3999,8 +4083,8 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
   await page.getByTestId('open-final-exam-button').click()
 
   await expect(page.getByTestId('final-exam-step')).toBeVisible()
-  await expect(page.getByTestId('final-exam-question-9')).toBeVisible()
-  for (let i = 0; i < 10; i++) {
+  await expect(page.getByTestId('final-exam-question-16')).toBeVisible()
+  for (let i = 0; i < 17; i++) {
     await page.getByTestId(`final-exam-choice-${i}-0`).click()
   }
   await page.getByTestId('final-exam-submit-button').click()
@@ -4011,8 +4095,8 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
   await expect(page.getByTestId('evolution-banner')).toBeVisible()
   await expect(page.getByTestId('evolution-banner')).toContainText('청년')
 
-  // teen의 10단계가 끝났다고 이전 진행도가 새 단계에 남아있지 않고,
-  // 다음 미션 총량이 junior_20s 기준(20)으로 정확히 갱신된다.
+  // teen의 17단계가 끝났다고 이전 진행도가 새 단계에 남아있지 않고,
+  // 다음 미션 총량이 junior_20s 기준(30)으로 정확히 갱신된다.
   //
   // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): "다음
   // 성장 단계로 이동하기"를 누르면 가르치기 시트가 자동으로 닫히므로
@@ -4020,7 +4104,7 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
   // "닫기"를 누를 필요가 없다 — 패널은 이미 닫혀 있다.
   await expect(page.getByRole('button', { name: '닫기' })).toHaveCount(0)
   await page.getByRole('button', { name: '가르치기' }).click()
-  await expect(page.getByTestId('mission-progress-summary')).toContainText('20대 성장 미션 (0/20)')
+  await expect(page.getByTestId('mission-progress-summary')).toContainText('20대 성장 미션 (0/30)')
 })
 
 // 지시서(학습 플로우 전면 개편) 요청 3번: 2단계 객관식 2문제는 "세트"

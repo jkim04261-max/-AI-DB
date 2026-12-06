@@ -176,16 +176,10 @@ export const MISSION_TYPES: MissionType[] = ['objective', 'subjective', 'knowhow
 // 통과 시점이다(src/components/grow/InteractionPanel.tsx 참고).
 // 지시서(8세 학습 시스템: 8문제 커리큘럼 재구성): toddler만 6→8로
 // 올린다(직접입력 3 + 객관식 2 + 카드 맞추기 1 + 신유형 미니게임 2) —
-// teen 이상은 이번 지시서 범위 밖이라 그대로 둔다.
-export const MISSIONS_REQUIRED_TOTAL_BY_TIER: Record<AgeTier, number> = {
-  toddler: 8,
-  teen: 10,
-  junior_20s: 20,
-  career_30s: 30,
-  veteran_40s: 40,
-  master_50s: 50,
-}
-
+// teen 이상은 이번 지시서 범위 밖이라 그대로 둔다. (이 총량 자체는
+// 이제 아래 MISSIONS_REQUIRED_PER_TYPE_BY_TIER에서 자동 계산한다 —
+// 과거 설명을 남겨두되 숫자 출처는 그쪽이 기준이다.)
+//
 // 유형별(객관식/주관식/노하우) 균형 요구는 그대로 유지하면서, 총합이
 // 위 표와 정확히 일치하도록 3유형에 최대한 고르게 나눈다(나머지는
 // 순서대로 +1씩) — 예: teen(10) → [4, 3, 3].
@@ -247,17 +241,41 @@ function splitMissionsRequiredByType(total: number): Record<MissionType, number>
 // .teen과 동일, 바뀌지 않음). subjective는 여전히 0 — "AI 추천 받기"
 // (스스로 공부하기)도 이 직접입력 자리와 같은 knowhow로 집계한다(PR
 // #154에서 고친 규칙을 그대로 따른다).
+// 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안)
+// PR 1(연령별 미션 수량 확장): 선택형(objective)/AI추천(subjective)/
+// 직접작성(knowhow) 세 유형의 요구 개수를 사양표대로 대폭 늘린다 —
+// "기존 미니게임"(card_game/sequence_order/categorize)과 "깜짝
+// 미니게임"(아직 존재하지 않는 새 유형, PR 3에서 구현)은 이번 PR
+// 범위 밖이라, 기존에 이미 요구하던 개수를 그대로 둔다(toddler/teen의
+// 고정 순서 커리큘럼이 깨지지 않도록). 8세(toddler)는 "기존 8세 정상
+// 작동 콘텐츠는 최대한 보존한다"는 지시에 따라 이번 PR에서 전혀
+// 건드리지 않는다.
+//
+// master_50s(50~60대)는 아직 티어를 둘로 쪼개지 않고(사용자 확인:
+// "master_50s 내부 2단계 체크포인트로 처리") 하나의 티어로 유지하되,
+// 이번 PR에서는 그 안의 두 단계(50대 100개/60대 120개 누적) 중 더 큰
+// 쪽인 60대 누적 기준(선택형6+AI추천8+직접작성80=94, 미니게임 제외)을
+// 최종 요구 개수로 반영한다 — 50대 체크포인트 자체(중간 시험)는 종합
+// 최종 시험 체계를 다루는 PR 2에서 구현한다.
 const MISSIONS_REQUIRED_PER_TYPE_OVERRIDE: Partial<Record<AgeTier, Record<MissionType, number>>> = {
   toddler: { knowhow: 4, objective: 2, subjective: 0, card_game: 1, sequence_order: 1, categorize: 0 },
-  teen: { knowhow: 5, objective: 2, subjective: 0, card_game: 1, sequence_order: 1, categorize: 1 },
+  teen: { knowhow: 7, objective: 4, subjective: 3, card_game: 1, sequence_order: 1, categorize: 1 },
+  junior_20s: { knowhow: 20, objective: 5, subjective: 5, card_game: 0, sequence_order: 0, categorize: 0 },
+  career_30s: { knowhow: 35, objective: 5, subjective: 6, card_game: 0, sequence_order: 0, categorize: 0 },
+  veteran_40s: { knowhow: 50, objective: 6, subjective: 6, card_game: 0, sequence_order: 0, categorize: 0 },
+  master_50s: { knowhow: 80, objective: 6, subjective: 8, card_game: 0, sequence_order: 0, categorize: 0 },
 }
 
 export const MISSIONS_REQUIRED_PER_TYPE_BY_TIER: Record<AgeTier, Record<MissionType, number>> = Object.fromEntries(
-  AGE_TIER_ORDER.map((tier) => [
-    tier,
-    MISSIONS_REQUIRED_PER_TYPE_OVERRIDE[tier] ?? splitMissionsRequiredByType(MISSIONS_REQUIRED_TOTAL_BY_TIER[tier]),
-  ]),
+  AGE_TIER_ORDER.map((tier) => [tier, MISSIONS_REQUIRED_PER_TYPE_OVERRIDE[tier] ?? splitMissionsRequiredByType(8)]),
 ) as Record<AgeTier, Record<MissionType, number>>
+
+// MISSIONS_REQUIRED_TOTAL_BY_TIER는 위 표에서 자동으로 계산한다(손으로
+// 중복 관리하지 않음) — 유형별 합계와 전체 합계가 어긋나는 회귀를
+// 구조적으로 막는다.
+export const MISSIONS_REQUIRED_TOTAL_BY_TIER: Record<AgeTier, number> = Object.fromEntries(
+  AGE_TIER_ORDER.map((tier) => [tier, MISSION_TYPES.reduce((sum, type) => sum + MISSIONS_REQUIRED_PER_TYPE_BY_TIER[tier][type], 0)]),
+) as Record<AgeTier, number>
 
 // 지금 연령대가 특정 연령대"이상"인지 — 지식 난이도 게이팅(가르치기 검증)
 // 에 쓴다. 캐릭터의 실제 연령대가 지식이 요구하는 연령대보다 낮으면
