@@ -63,6 +63,7 @@ import {
   isFinalExamPassBlockedForTier,
   MISSIONS_REQUIRED_TOTAL_BY_TIER,
   MISSIONS_REQUIRED_PER_TYPE_BY_TIER,
+  FINAL_EXAM_QUESTION_COUNT_BY_TIER,
   nextAgeTier,
 } from './_lib/characterAge'
 import { effectiveAgeTier, getMissionProgress, maybeEvolveAgeTier } from './_lib/characterMissions'
@@ -1822,7 +1823,22 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
     // "종합 최종 시험 8개"는 3~5개 랜덤이 아니라, 저장한 학습 기록을
     // 1:1로 복습한다 — 혹시 더 많이 저장됐어도(재시도 등) 요구 개수만큼
     // 만 가져와 시험 문제 수가 커리큘럼 총 개수를 넘지 않게 한다.
-    const savedEntries = entriesResult.rows.slice(0, MISSIONS_REQUIRED_TOTAL_BY_TIER[tier]).map((r) => ({ title: r.title, content: r.final_content }))
+    //
+    // 지시서(PR 2, 종합 최종 시험 100점제): 연령대가 올라가면서 미션
+    // 총량(예: teen 17개)과 시험 문제 수(teen 5문제)가 더 이상 같지
+    // 않다 — FINAL_EXAM_QUESTION_COUNT_BY_TIER가 정한 고정 문제 수만큼만
+    // 복습 대상으로 쓴다(그래도 "저장한 학습 기록을 그대로 복습"이라는
+    // 원칙은 유지 — 임의로 새 주제를 만들지 않는다). 지시서(CLAUDE.md
+    // "기존 8세 정상 작동 콘텐츠는 보존"): toddler는 이미 "8문제=8미션
+    // 전부 1:1 복습"으로 정상 작동 중인 기존 기능이라, 새 사양표의
+    // "8세 3문제"를 그대로 적용하면 이 보존 지시와 정면으로 충돌한다 —
+    // toddler만 예외로 기존 동작(미션 총량 그대로)을 유지하고, 이
+    // 충돌은 최종 보고서에 투명하게 남긴다.
+    const examQuestionCount =
+      tier === 'toddler'
+        ? Math.min(MISSIONS_REQUIRED_TOTAL_BY_TIER[tier], entriesResult.rows.length)
+        : Math.min(FINAL_EXAM_QUESTION_COUNT_BY_TIER[tier], entriesResult.rows.length)
+    const savedEntries = entriesResult.rows.slice(0, examQuestionCount).map((r) => ({ title: r.title, content: r.final_content }))
 
     const questionCount = savedEntries.length
     const choiceCount = objectiveQuizChoiceCountForTier(tier)

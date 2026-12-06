@@ -1201,14 +1201,16 @@ async function run() {
     t.assert(levelOnlySave.body.evolved === false, '레벨과 미션이 둘 다 채워져도 종합 최종 시험에 합격하기 전까지는 진화하지 않는다(레벨업만으로 자동 진화 금지)')
     t.assert(kateNuri.mission_unlocked_tier === 'teen', '시험 전까지는 teen에 그대로 고정된다')
 
-    // 6-1) teen의 10개 학습 기록을 1:1로 복습하는 종합 최종 시험에
-    // 합격하면 그제서야 junior_20s로 진화한다 — toddler→teen과 완전히
-    // 같은 메커니즘을 teen→junior_20s에도 그대로 재사용한다.
-    geminiBehavior = { kind: 'json', result: buildFinalExamMock(17, 5) }
+    // 6-1) 지시서(PR 2, 종합 최종 시험 100점제): teen부터는 미션
+    // 총량(17개)과 시험 문제 수가 더 이상 같지 않다 —
+    // FINAL_EXAM_QUESTION_COUNT_BY_TIER.teen=5문제로 고정된 수만큼만
+    // 저장한 학습 기록 중 1:1로 복습하고, 그 시험에 합격하면 그제서야
+    // junior_20s로 진화한다.
+    geminiBehavior = { kind: 'json', result: buildFinalExamMock(5, 5) }
     const teenExamRes = mockRes()
     await characterHandler(kateReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), teenExamRes)
     t.assert(teenExamRes.statusCode === 200, 'teen도 17문제를 모두 채우면 종합 최종 시험을 받을 수 있다')
-    t.assert(teenExamRes.body.questions.length === 17, 'teen 시험 문제는 저장한 지식을 1:1로 복습하므로 정확히 17문제다')
+    t.assert(teenExamRes.body.questions.length === 5, 'teen 시험 문제는 사양표 고정값인 5문제다(미션 총량 17개와는 별개)')
     const teenExamSubmit = mockRes()
     await characterHandler(
       kateReq({
@@ -2345,10 +2347,12 @@ async function run() {
 
     // junior_20s 단계의 객관식 선택지 개수는 7개다(OBJECTIVE_QUIZ_CHOICE_COUNT_BY_TIER
     // .junior_20s=7) — 종합 최종 시험도 이 개수와 정확히 맞아야 Gemini
-    // 응답 검증을 통과한다.
+    // 응답 검증을 통과한다. 지시서(PR 2): 시험 문제 수는 미션 총량(30개)
+    // 이 아니라 사양표 고정값(FINAL_EXAM_QUESTION_COUNT_BY_TIER.junior_20s
+    // =10)이다.
     geminiBehavior = {
       kind: 'json',
-      result: Array.from({ length: 30 }, (_, i) => ({
+      result: Array.from({ length: 10 }, (_, i) => ({
         text: `복습 문제 ${i + 1}`,
         choices: Array.from({ length: 7 }, (_, c) => `보기 ${i}-${c}`),
         correctIndex: 0,
@@ -2358,6 +2362,7 @@ async function run() {
     const rohanExam = mockRes()
     await characterHandler(rohanReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), rohanExam)
     t.assert(rohanExam.statusCode === 200, '레벨이 부족해도(level=11 < 20) 미션을 다 채웠으면 종합 최종 시험을 받을 수 있다')
+    t.assert(rohanExam.body.questions.length === 10, 'junior_20s 시험 문제는 사양표 고정값인 10문제다(미션 총량 30개와는 별개)')
 
     const rohanExamSubmit = mockRes()
     await characterHandler(
@@ -2368,7 +2373,7 @@ async function run() {
       }),
       rohanExamSubmit,
     )
-    t.assert(rohanExamSubmit.body.passed === true, '30문제 모두 정답을 고르면 합격한다')
+    t.assert(rohanExamSubmit.body.passed === true, '10문제 모두 정답을 고르면 합격한다')
     t.assert(rohanExamSubmit.body.requiresConfirmation === true, 'career_30s로 성장 확인이 필요하다고 응답한다')
 
     const rohanConfirm = mockRes()
