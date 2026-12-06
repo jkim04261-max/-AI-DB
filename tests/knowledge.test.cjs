@@ -2327,15 +2327,18 @@ async function run() {
         })
       }
     }
-    seedEntries('objective', 7)
-    seedEntries('subjective', 7)
-    seedEntries('knowhow', 6)
+    // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종
+    // 수정안) PR 1 이후 junior_20s의 요구 개수는 objective5+subjective5+
+    // knowhow20=30이다.
+    seedEntries('objective', 5)
+    seedEntries('subjective', 5)
+    seedEntries('knowhow', 20)
 
     const rohanMissions = mockRes()
     await characterHandler(rohanReq({ method: 'GET', query: { action: 'missions', companionType: 'nuri' } }), rohanMissions)
     t.assert(
       rohanMissions.body.missionProgress.allConfirmed === true,
-      'junior_20s 필수 미션(20개)을 전부 채우면 레벨(11)이 career_30s 최소 레벨(20)보다 낮아도 allConfirmed는 true다',
+      'junior_20s 필수 미션(30개)을 전부 채우면 레벨(11)이 career_30s 최소 레벨(20)보다 낮아도 allConfirmed는 true다',
     )
 
     // junior_20s 단계의 객관식 선택지 개수는 7개다(OBJECTIVE_QUIZ_CHOICE_COUNT_BY_TIER
@@ -2343,7 +2346,7 @@ async function run() {
     // 응답 검증을 통과한다.
     geminiBehavior = {
       kind: 'json',
-      result: Array.from({ length: 20 }, (_, i) => ({
+      result: Array.from({ length: 30 }, (_, i) => ({
         text: `복습 문제 ${i + 1}`,
         choices: Array.from({ length: 7 }, (_, c) => `보기 ${i}-${c}`),
         correctIndex: 0,
@@ -2363,7 +2366,7 @@ async function run() {
       }),
       rohanExamSubmit,
     )
-    t.assert(rohanExamSubmit.body.passed === true, '20문제 모두 정답을 고르면 합격한다')
+    t.assert(rohanExamSubmit.body.passed === true, '30문제 모두 정답을 고르면 합격한다')
     t.assert(rohanExamSubmit.body.requiresConfirmation === true, 'career_30s로 성장 확인이 필요하다고 응답한다')
 
     const rohanConfirm = mockRes()
