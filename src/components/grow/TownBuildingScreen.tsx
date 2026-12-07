@@ -76,6 +76,20 @@ function BuildingInteriorImage({ scene, buildingType, alt }: { scene: SceneTheme
 // 비례해 간판·건물 그림 자체를 키운다(기본 1칸 크기 대비 배율).
 const TIER_SCALE: Record<number, number> = { 1: 1, 2: 1.35, 3: 1.7, 4: 2.1 }
 
+// 지시서(전국 건물짓기 시스템 — 건물 크기 확대 및 명칭 가독성 개선
+// 1번): "기존 대비 약 2.5~3배 확대"를 그대로 수치화한 배율. 2.6배로
+// 고정해(요청 범위 중간값) 2.25rem×1.75rem(tier 1 기준)이던 건물
+// 그림을 5.85rem×4.55rem으로, 간판 최대 폭(3.5rem)을 9.1rem으로
+// 키운다. 소형 부지(SUBPLOT_OFFSETS)는 가로 3%p·세로 2%p 간격이라,
+// 인접한 두 칸에 동시에 건물이 들어서면 이 크기에서도 그림이 서로
+// 살짝 겹칠 수 있다 — 완벽한 충돌 회피(레이아웃 엔진 추가)는 "건물
+// 크기·가독성 개선"이라는 이번 작업 범위를 넘으므로, 겹칠 때는
+// 기존 2.5D 게임들처럼 그림자(drop-shadow)로 앞뒤 구분이 되는 선에서
+// 둔다(최종 보고서에 투명하게 남긴다). 전국 17개 지역이 전부 이
+// 하나의 공통 컴포넌트(BuildingMarker)를 그대로 쓰므로, 지역별로
+// 따로 손대지 않아도 어디서나 동일하게 확대된다.
+const BUILDING_SIZE_MULTIPLIER = 2.6
+
 function BuildingMarker({
   left,
   top,
@@ -83,6 +97,7 @@ function BuildingMarker({
   buildingName,
   tier = 1,
   dimmed,
+  sparkle,
   onSelect,
 }: {
   left: number
@@ -91,10 +106,17 @@ function BuildingMarker({
   buildingName: string
   tier?: number
   dimmed?: boolean
+  // 지시서(4번 "건설 완료 및 이동 연출"): 건설 완료 직후 ~2초 동안
+  // 건물 주변에 황금빛 반짝임을 보여준다 — 'walking' 단계 진입과
+  // 동시에 부모가 true로 켜고 2초 뒤 스스로 꺼서 이 prop을 내린다.
+  sparkle?: boolean
   onSelect?: () => void
 }) {
   const Tag = onSelect ? 'button' : 'div'
   const scale = TIER_SCALE[tier] ?? 1
+  const imgWidthRem = 2.25 * BUILDING_SIZE_MULTIPLIER * scale
+  const imgHeightRem = 1.75 * BUILDING_SIZE_MULTIPLIER * scale
+  const signMaxWidthRem = 3.5 * BUILDING_SIZE_MULTIPLIER * scale
   return (
     <Tag
       type={onSelect ? 'button' : undefined}
@@ -102,23 +124,39 @@ function BuildingMarker({
       data-plot-building-type={buildingType}
       data-building-tier={tier}
       onClick={onSelect}
-      title={buildingName}
+      // 지시서(2번 "실제 기관의 공식 인증이나 소속을 의미하지 않는
+      // 가상 건물임을 명확하게 구분"): 상호명 자체는 사용자 입력
+      // 그대로 보여주되, 말풍선(title)에는 누리AI 안의 가상 시설임을
+      // 덧붙인다.
+      title={`${buildingName} — 누리AI 안의 가상 건물이에요(실제 기관 인증·소속과 무관).`}
       className={`absolute flex -translate-x-1/2 -translate-y-full flex-col items-center ${onSelect ? 'cursor-pointer' : 'pointer-events-none'} ${dimmed ? 'opacity-80' : ''}`}
       style={{ left: `${left}%`, top: `${top}%` }}
     >
+      {/* 지시서(2번 "말줄임표로 명칭을 강제로 생략하지 마세요"): truncate
+          대신 자동 줄바꿈 — 긴 이름은 2줄 이상으로 자연스럽게 늘어난다.
+          PC(sm 이상) 16px, 모바일 14px(요청 범위 13~15px 안). */}
       <div
         data-testid="town-building-placed-sign"
-        style={{ maxWidth: `${3.5 * scale}rem`, fontSize: `${8 * Math.min(scale, 1.5)}px` }}
-        className="mb-0.5 truncate rounded-md border border-amber-300/70 bg-amber-100/95 px-1 py-0.5 font-extrabold text-amber-900 shadow"
+        style={{ maxWidth: `${signMaxWidthRem}rem` }}
+        className="mb-1 whitespace-normal break-words rounded-lg border-2 border-yellow-400 bg-gradient-to-b from-amber-50 to-amber-100 px-2 py-1 text-center text-[14px] font-extrabold leading-tight text-amber-950 shadow-md sm:text-[16px]"
       >
         {buildingName}
       </div>
-      <img
-        src={BUILDING_TYPE_IMAGE[buildingType]}
-        alt={`${buildingName} 건물`}
-        style={{ width: `${2.25 * scale}rem`, height: `${1.75 * scale}rem` }}
-        className="object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.45)]"
-      />
+      <div className="relative">
+        {sparkle && (
+          <div
+            data-testid="town-building-sparkle"
+            aria-hidden
+            className="motion-safe:animate-[grow-evolution-glow_2s_ease-out] pointer-events-none absolute left-1/2 top-1/2 h-[180%] w-[180%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(252,211,77,0.8)_0%,rgba(252,211,77,0.3)_45%,transparent_75%)] blur-md"
+          />
+        )}
+        <img
+          src={BUILDING_TYPE_IMAGE[buildingType]}
+          alt={`${buildingName} 건물(가상 건물 이미지)`}
+          style={{ width: `${imgWidthRem}rem`, height: `${imgHeightRem}rem` }}
+          className="relative object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.45)]"
+        />
+      </div>
     </Tag>
   )
 }
@@ -276,6 +314,34 @@ export default function TownBuildingScreen({
     }, 150)
     return () => clearInterval(interval)
   }, [step])
+
+  // 지시서(건물 크기 확대 및 명칭 가독성 개선 4번 "건설 완료 시 건물
+  // 주변에 약 2초간 황금빛 반짝임 효과"): 건설이 막 끝난 그 순간(=
+  // 'walking' 단계 진입) 딱 한 번만 2초짜리 타이머를 건다. 이 타이머는
+  // justBuiltTimerStartedRef로 "이미 시작했는지"만 추적하고, 끝날 때만
+  // setJustBuilt(false)를 부른다 — 'skip walking'으로 곧장 'entering'
+  // 까지 건너뛰어 step이 바로 바뀌어도, 이 effect의 cleanup이 그 2초
+  // 타이머 자체를 지우지 않으므로(언마운트 때만 지운다) 반짝임이
+  // 예정대로 2초 뒤 꺼진다(이전 구현은 `if (step !== 'walking') return`
+  // 가드가 딸린 effect의 cleanup이 step 변경 때마다 타이머를 지워버려,
+  // skipWalking 시 반짝임이 영원히 꺼지지 않는 버그가 있었다).
+  const [justBuilt, setJustBuilt] = useState(false)
+  const justBuiltTimerStartedRef = useRef(false)
+  const justBuiltTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    if (step !== 'walking' || justBuiltTimerStartedRef.current) return
+    justBuiltTimerStartedRef.current = true
+    setJustBuilt(true)
+    justBuiltTimeoutRef.current = setTimeout(() => setJustBuilt(false), 2000)
+  }, [step])
+  useEffect(() => {
+    if (step === 'wizard') justBuiltTimerStartedRef.current = false
+  }, [step])
+  // 언마운트 시에만 정리한다(step 변경으로는 지우지 않는다 — 바로 위
+  // 설명 참고).
+  useEffect(() => () => {
+    if (justBuiltTimeoutRef.current) clearTimeout(justBuiltTimeoutRef.current)
+  }, [])
 
   // 'walking' 단계 — 캐릭터가 동네 도로를 따라 선택한 부지까지 실제로
   // 이동한다(지시서 3번: "화면 중앙에서 제자리로 움직이거나 버튼 클릭
@@ -640,7 +706,15 @@ export default function TownBuildingScreen({
                     setNameTouched(true)
                     setBuildingName(e.target.value)
                   }}
-                  maxLength={30}
+                  // 지시서(건물 크기 확대 및 명칭 가독성 개선 2번 "긴
+                  // 명칭을 말줄임표로 생략하지 마세요"): 간판이 더 이상
+                  // 한 줄로 잘리지 않고 자동 줄바꿈되므로, 실제 기관명
+                  // (예: "OO구청 평생학습관 부설 시민행정복지종합지원
+                  // 센터")이 들어갈 수 있도록 30자에서 60자로 늘렸다 —
+                  // 서버 쪽 검증(api/character.ts의
+                  // MAX_BUILDING_NAME_LENGTH)도 반드시 같은 값으로
+                  // 맞춰야 한다.
+                  maxLength={60}
                   placeholder={`건물 이름 (예: 누리${nameFieldLabel})`}
                   className="ml-7 rounded-xl border border-emerald-300/30 bg-slate-800/70 px-3 py-2 text-sm font-medium text-slate-100 placeholder:text-slate-500 focus:border-emerald-300/70 focus:outline-none"
                 />
@@ -719,6 +793,7 @@ export default function TownBuildingScreen({
               buildingType={buildingType}
               buildingName={buildingName || nameFieldLabel}
               tier={BUILDING_SIZE_TIER[buildingType]}
+              sparkle={justBuilt}
             />
 
             {/* 지시서(누리·두리 걷기 애니메이션 구현): 대각선 직선이
@@ -789,9 +864,15 @@ export default function TownBuildingScreen({
         // PC 기준 최대 1400px의 큰 화면 하나로 "건물 외부 전체 화면 →
         // 캐릭터 입장 → 건물 내부 전체 화면" 순서로 전환한다.
         <div className="relative z-10 flex h-[90vh] w-[92vw] max-w-[1400px] flex-col overflow-hidden rounded-3xl border-2 border-emerald-400/40 bg-slate-900 shadow-2xl">
-          <p data-testid="town-building-complete-message" className="px-4 py-3 text-center text-lg font-extrabold text-emerald-100 sm:text-xl">
-            {buildingName || nameFieldLabel} 건물이 완성되었습니다!
-          </p>
+          <div className="px-4 pt-3 text-center">
+            <p data-testid="town-building-complete-message" className="text-lg font-extrabold text-emerald-100 sm:text-xl">
+              {buildingName || nameFieldLabel} 건물이 완성되었습니다!
+            </p>
+            {/* 지시서(2번 "실제 기관의 공식 인증이나 소속을 의미하지
+                않는 가상 건물임을 명확하게 구분"): 완성 화면에서도
+                한 번 더 짧게 안내한다. */}
+            <p className="pb-1 text-xs font-medium text-emerald-200/70">누리AI 안에서만 쓰이는 가상 건물이에요. 실제 기관 인증·소속과는 무관해요.</p>
+          </div>
 
           <div className="relative min-h-0 flex-1">
             <img
@@ -809,6 +890,7 @@ export default function TownBuildingScreen({
                 buildingType={buildingType}
                 buildingName={buildingName || nameFieldLabel}
                 tier={BUILDING_SIZE_TIER[buildingType]}
+                sparkle={justBuilt}
               />
             )}
             {/* 내부 이미지는 문 애니메이션이 시작되는 시점(= 실제 표시
