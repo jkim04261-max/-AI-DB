@@ -220,14 +220,27 @@ const KEYWORD_CATEGORY_RULES: { keywords: string[]; category: JobBackgroundCateg
     category: 'public_institution',
   },
   { keywords: ['방송', '아나운서', '개그맨', '코미디언', 'MC', 'PD', '기자', '리포터', '유튜버', '크리에이터'], category: 'broadcast' },
-  { keywords: ['미용', '헤어', '네일', '메이크업', '뷰티', '피부'], category: 'beauty' },
+  // 지시서(직업별 실내 배경 매핑 오류 수정): 왁싱·마사지·피부관리·
+  // 에스테틱 전부 '피부/뷰티'와 같은 뷰티샵 카테고리로 묶는다 — 전용
+  // 이미지(왁싱샵·마사지 관리실·피부관리실 각각)는 아직 없어 유사
+  // 업종인 기존 뷰티샵 배경(beauty-salon.webp)을 그대로 적용하고,
+  // 신규 이미지 필요 목록에 남긴다.
+  { keywords: ['미용', '헤어', '네일', '메이크업', '뷰티', '피부', '왁싱', '왁서', '마사지', '테라피', '에스테틱', '에스테티션'], category: 'beauty' },
   { keywords: ['농장', '농업', '축산', '원예', '과수', '농부', '조경'], category: 'farm' },
   { keywords: ['약국', '약사'], category: 'pharmacy' },
-  { keywords: ['병원', '의료', '수의', '클리닉'], category: 'hospital' },
-  { keywords: ['식당', '음식점', '요리', '주방'], category: 'restaurant' },
-  { keywords: ['카페', '베이커리', '상점', '매장', '가게'], category: 'store' },
-  { keywords: ['학교', '학원', '교육', '강사'], category: 'school' },
+  { keywords: ['병원', '의료', '수의', '클리닉', '의사', '진료'], category: 'hospital' },
+  { keywords: ['식당', '음식점', '요리', '주방', '조리', '셰프', '쉐프'], category: 'restaurant' },
+  // 지시서(직업별 실내 배경 매핑 오류 수정): "편의점 직원"도 전용
+  // 이미지가 없어 유사 업종인 기존 상점 배경을 그대로 쓴다.
+  { keywords: ['카페', '베이커리', '상점', '매장', '가게', '편의점'], category: 'store' },
+  { keywords: ['학교', '학원', '교육', '강사', '교사'], category: 'school' },
   { keywords: ['종교', '교회', '성당', '절', '사찰'], category: 'religious' },
+  // 지시서(직업별 실내 배경 매핑 오류 수정): 변호사·개발자 등 전문직은
+  // 등록 직업(lawyer/developer 등)이면 PROFESSION_BACKGROUND_CATEGORY가
+  // 이미 'office'로 보내지만, 자유 입력 직업명(예: "변호사 개업")은
+  // 이 키워드 규칙이 없으면 끝까지 걸리는 게 없어 기본값(도서관)으로
+  // 떨어졌다 — 전문 사무직 공통 키워드를 office로 추가한다.
+  { keywords: ['변호사', '법률', '로펌', '법무법인', '개발자', '소프트웨어', '프로그래머', '회계사', '세무사', '회사', '사무실'], category: 'office' },
   // 지시서(공공기관 건물 유형 추가, 예시표 "건설공사 현장 → 공장·
   // 작업장"): 공공기관 규칙이 먼저 검사되므로(위), '공사'가 들어간
   // 공기업 전체 명칭과 섞이지 않는다.

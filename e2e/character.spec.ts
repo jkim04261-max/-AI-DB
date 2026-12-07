@@ -1152,6 +1152,101 @@ test('building a 식당 (restaurant, the newly added 9th building type) shows th
   expect(completeBuildingBody?.buildingName).toBe('자양청년치킨')
 })
 
+// 지시서(직업별 실내 배경 매핑 오류 수정): 왁싱관리사가 "솜 왁싱"
+// 상호로 상가(store)를 지으면, store가 "이미 뚜렷하게 맞는 유형"으로
+// 잘못 취급돼 문구·잡화점용 공용 상점 내부가 뜨던 버그의 회귀
+// 테스트다 — 등록된 직업(massage-therapist)과 자유 입력 직업명
+// ("왁싱관리사") 둘 다, store를 지어도 뷰티샵 배경(beauty-salon)이
+// 떠야 한다.
+for (const fixture of [
+  { label: '등록 직업(마사지 테라피스트)', profession: 'massage-therapist' as const, customProfessionLabel: null, buildingName: '힐링 마사지' },
+  { label: '자유 입력 직업("왁싱관리사")', profession: 'custom' as const, customProfessionLabel: '왁싱관리사', buildingName: '솜 왁싱' },
+]) {
+  test(`${fixture.label}가 store(상가)를 지어도 공용 상점이 아니라 뷰티샵 배경이 뜬다`, async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: USER })
+    await mockEmptyConversations(page)
+    let completeBuildingBody: Record<string, unknown> | null = null
+    await mockCharacterApi(page, async (route, action, method) => {
+      if (method === 'GET' && !action) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            characters: [
+              {
+                id: 1,
+                user_id: USER.id,
+                companion_type: 'nuri',
+                stage: 'child',
+                profession: fixture.profession,
+                custom_profession_label: fixture.customProfessionLabel,
+                level: 1,
+                exp: 0,
+                address: '서울시 광진구 자양동',
+                building_built_at: null,
+                building_type: null,
+                building_name: null,
+                building_plot_id: null,
+                age_tier: 'toddler',
+                created_at: new Date().toISOString(),
+              },
+            ],
+          }),
+        })
+        return true
+      }
+      if (method === 'POST' && action === 'complete-building') {
+        completeBuildingBody = route.request().postDataJSON() as Record<string, unknown>
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            character: {
+              id: 1,
+              user_id: USER.id,
+              companion_type: 'nuri',
+              stage: 'child',
+              profession: fixture.profession,
+              custom_profession_label: fixture.customProfessionLabel,
+              level: 1,
+              exp: 0,
+              address: completeBuildingBody.address,
+              building_built_at: new Date().toISOString(),
+              building_type: completeBuildingBody.buildingType,
+              building_name: completeBuildingBody.buildingName,
+              building_plot_id: completeBuildingBody.plotId,
+              age_tier: 'toddler',
+              created_at: new Date().toISOString(),
+            },
+          }),
+        })
+        return true
+      }
+      return false
+    })
+
+    await page.goto('/grow')
+    await page.getByTestId('town-building-pick-location-button').click()
+    await page.getByTestId('town-building-plot').first().click()
+    await page.getByTestId('town-building-type-store').click()
+    await page.getByTestId('town-building-name-input').fill(fixture.buildingName)
+    await page.getByTestId('town-building-start-button').click()
+    await expect(page.getByTestId('town-building-walking-character')).toBeVisible({ timeout: 5000 })
+    await page.getByTestId('town-building-skip-walk-button').click()
+    await expect(page.getByTestId('town-building-complete-message')).toBeVisible({ timeout: 5000 })
+    // data-building-type은 사용자가 고른 유형 그대로 'store'지만, 실제
+    // 배경 이미지(srcset)는 뷰티샵 전용 이미지여야 한다.
+    await expect(page.getByTestId('town-building-interior-image')).toHaveAttribute('data-building-type', 'store', { timeout: 5000 })
+    await expect(page.getByTestId('town-building-interior-image')).toHaveAttribute('srcset', /beauty-salon/, { timeout: 5000 })
+    await page.getByTestId('town-building-complete-button').click()
+
+    await expect.poll(() => completeBuildingBody).toBeTruthy()
+    expect(completeBuildingBody?.buildingType).toBe('store')
+    expect(completeBuildingBody?.buildingName).toBe(fixture.buildingName)
+  })
+}
+
 // 지시서(PR #161 긴급 보완): 건물 이름 초안은 직장·상호·기관명을
 // 직업명보다 우선한다 — "삼성동 주민센터 복지공무원"처럼 직업명까지
 // 붙여 보여주던 오류를 고친다("삼성동 주민센터"만 자동으로 채워져야
