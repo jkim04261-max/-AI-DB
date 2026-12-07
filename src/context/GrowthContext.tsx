@@ -328,6 +328,12 @@ interface GrowthContextValue {
   getFinalExam: (companionType: CompanionType) => Promise<{
     questions: FinalExamQuestion[]
     examToken: string
+    // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 이 시험의
+    // 제한 시간이 끝나는 절대 시각(ms epoch, 서버 발급). 화면은 이
+    // 값과 자기 시계를 비교해 남은 시간을 계산하므로, 새로고침·화면
+    // 이탈·모달 재진입으로 다시 이 함수를 불러도(서버가 같은 진행
+    // 중인 시험을 그대로 돌려주는 한) 타이머가 다시 늘어나지 않는다.
+    examDeadlineAt: number
     attemptNumber: number
     passScore: number
   }>
@@ -349,6 +355,9 @@ interface GrowthContextValue {
       // 1차 불합격(blocked가 아닐 때)에만 값이 있다 — 틀린 문제만 담은
       // 서명 토큰으로, 재시험 제출 시 examToken 자리에 그대로 넣는다.
       retakeExamToken: string | null
+      // retakeExamToken과 짝을 이루는, 재시험의 제한 시간 마감 절대
+      // 시각(ms epoch) — getFinalExam의 examDeadlineAt과 같은 뜻이다.
+      retakeExamDeadlineAt: number | null
       wrongQuestions: { id: string; text: string; choices: string[]; correctAnswer: string; explanation: string }[]
       // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 합격과
       // 연령대 성장 확정을 분리한 뒤로는, nextAgeTier가 있는(= master_50s가
@@ -979,16 +988,18 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
     const data = (await res.json().catch(() => ({}))) as {
       questions?: FinalExamQuestion[]
       examToken?: string
+      examDeadlineAt?: number
       attemptNumber?: number
       passScore?: number
       error?: string
     }
-    if (!res.ok || !data.questions || data.questions.length === 0 || !data.examToken) {
+    if (!res.ok || !data.questions || data.questions.length === 0 || !data.examToken || !data.examDeadlineAt) {
       throw new Error(data.error || '종합 최종 시험 문제를 불러오는 중 오류가 발생했어요.')
     }
     return {
       questions: data.questions,
       examToken: data.examToken,
+      examDeadlineAt: data.examDeadlineAt,
       attemptNumber: data.attemptNumber ?? 1,
       passScore: data.passScore ?? 100,
     }
@@ -1013,6 +1024,7 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
         newAgeTier?: AgeTier | null
         newAgeTierLabel?: string | null
         retakeExamToken?: string | null
+        retakeExamDeadlineAt?: number | null
         wrongQuestions?: { id: string; text: string; choices: string[]; correctAnswer: string; explanation: string }[]
         requiresConfirmation?: boolean
         isMasterExam?: boolean
@@ -1034,6 +1046,7 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
         newAgeTier: data.newAgeTier ?? null,
         newAgeTierLabel: data.newAgeTierLabel ?? null,
         retakeExamToken: data.retakeExamToken ?? null,
+        retakeExamDeadlineAt: data.retakeExamDeadlineAt ?? null,
         wrongQuestions: data.wrongQuestions ?? [],
         requiresConfirmation: data.requiresConfirmation ?? false,
         isMasterExam: data.isMasterExam ?? false,

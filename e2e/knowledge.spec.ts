@@ -339,6 +339,7 @@ async function mockCharacterApi(
             { id: 'mock-fe-2', text: '복습 문제 2', choices: ['정답', '오답1', '오답2'] },
           ],
           examToken: 'mock-final-exam-token',
+          examDeadlineAt: Date.now() + 90_000,
           attemptNumber: 1,
           passScore: 100,
         }),
@@ -3325,6 +3326,7 @@ test('passing the 종합 최종 시험 (all 8 questions correct) evolves toddler
         body: JSON.stringify({
           questions: Array.from({ length: 8 }, (_, i) => ({ id: `fe-${i}`, text: `복습 문제 ${i + 1}`, choices: ['정답', '오답1', '오답2'] })),
           examToken: 'tok-final-exam',
+          examDeadlineAt: Date.now() + 90_000,
           attemptNumber: 1,
           passScore: 100,
         }),
@@ -3344,6 +3346,7 @@ test('passing the 종합 최종 시험 (all 8 questions correct) evolves toddler
           attemptNumber: 1,
           blocked: false,
           retakeExamToken: passed ? null : 'tok-retake',
+          retakeExamDeadlineAt: passed ? null : Date.now() + 90_000,
           // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선):
           // 합격해도 이 응답만으로는 아직 진화하지 않는다 — 성장 확인
           // 카드가 fromAgeTier/toAgeTier를 그릴 수 있게 missionProgress를
@@ -3431,6 +3434,100 @@ test('passing the 종합 최종 시험 (all 8 questions correct) evolves toddler
   await expect(page.getByTestId('illustrated-age-portrait-nuri')).toHaveAttribute('src', /nuri-teen/)
 })
 
+// 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 타이머가 30초
+// 이하에서 노란색, 10초 이하에서 빨간색 점멸로 바뀌고, 0초가 되면
+// 답을 하나도 고르지 않았어도 자동 제출(미응답=오답 처리)되는지
+// 실제 시간 경과로 확인한다 — examDeadlineAt을 지금부터 15초 뒤로
+// 짧게 잡아 테스트가 오래 걸리지 않게 한다.
+test('the final-exam timer turns amber at 30s, red/blinking at 10s, and auto-submits unanswered questions at 0', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let submittedAnswers: number[] | null = null
+  await mockCharacterApi(page, {
+    characters: [NURI_ACCOUNTANT],
+    onMissions: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          missionProgress: {
+            ageTier: 'toddler',
+            ageTierLabel: '8~9살',
+            byType: {
+              objective: { type: 'objective', confirmed: 2, required: 2, complete: true },
+              subjective: { type: 'subjective', confirmed: 0, required: 0, complete: true },
+              knowhow: { type: 'knowhow', confirmed: 4, required: 4, complete: true },
+              card_game: { type: 'card_game', confirmed: 1, required: 1, complete: true },
+              sequence_order: { type: 'sequence_order', confirmed: 1, required: 1, complete: true },
+              categorize: { type: 'categorize', confirmed: 0, required: 0, complete: true },
+            },
+            confirmedTotal: 8,
+            requiredTotal: 8,
+            allConfirmed: true,
+            nextAgeTier: 'teen',
+            nextAgeTierLabel: '10대',
+          },
+        }),
+      })
+    },
+    onFinalExam: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          questions: [{ id: 'fe-timer-0', text: '복습 문제 1', choices: ['정답', '오답1', '오답2'] }],
+          examToken: 'tok-timer-exam',
+          examDeadlineAt: Date.now() + 15_000,
+          attemptNumber: 1,
+          passScore: 100,
+        }),
+      })
+    },
+    onFinalExamSubmit: async (route) => {
+      const body = route.request().postDataJSON() as { answers?: number[] }
+      submittedAnswers = body.answers ?? null
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          passed: false,
+          score: 0,
+          results: [],
+          message: '아쉽지만 불합격이에요.',
+          attemptNumber: 1,
+          blocked: false,
+          retakeExamToken: 'tok-timer-retake',
+          retakeExamDeadlineAt: Date.now() + 90_000,
+          wrongQuestions: [{ id: 'fe-timer-0', text: '복습 문제 1', choices: ['정답', '오답1', '오답2'], correctAnswer: '정답', explanation: '해설' }],
+          missionProgress: null,
+          evolved: false,
+          newAgeTier: null,
+          newAgeTierLabel: null,
+        }),
+      })
+    },
+  })
+
+  await page.goto('/grow')
+  await page.getByRole('button', { name: '가르치기' }).click()
+  await page.getByTestId('open-final-exam-button').click()
+  await expect(page.getByTestId('final-exam-step')).toBeVisible()
+
+  // 15초 남았으니 30초 이하 구간 — 노란색이고 아직 점멸은 아니다.
+  await expect(page.getByTestId('final-exam-timer')).toHaveClass(/text-amber-300/, { timeout: 2000 })
+  await expect(page.getByTestId('final-exam-timer')).not.toHaveClass(/animate-pulse/)
+
+  // 10초 이하로 줄어들 때까지 기다리면 빨간색 점멸로 바뀐다.
+  await expect(page.getByTestId('final-exam-timer')).toHaveClass(/text-rose-400/, { timeout: 7000 })
+  await expect(page.getByTestId('final-exam-timer')).toHaveClass(/animate-pulse/)
+
+  // 아무 답도 고르지 않은 채 0초가 되면 자동 제출되고(미응답은 오답
+  // 처리) 불합격 화면으로 넘어간다.
+  await expect(page.getByTestId('final-exam-failed-retry')).toBeVisible({ timeout: 17_000 })
+  await expect.poll(() => submittedAnswers).toEqual([-1])
+})
+
 // 지시서(/grow 화면 최신 반영 및 리셋(#151) 동작 점검): "처음부터 다시
 // 키우기"로 reset-character-progress가 성공한 뒤에도 InteractionPanel이
 // 들고 있던 missionProgress/학습 기록 상태가 그대로 남아 있어서 "리셋했는데
@@ -3504,6 +3601,7 @@ test('resetting via 처음부터 다시 키우기 refreshes stale mission progre
         body: JSON.stringify({
           questions: Array.from({ length: 8 }, (_, i) => ({ id: `fe-${i}`, text: `복습 문제 ${i + 1}`, choices: ['정답', '오답1', '오답2'] })),
           examToken: 'tok-final-exam',
+          examDeadlineAt: Date.now() + 90_000,
           attemptNumber: 2,
           passScore: 100,
         }),
@@ -3756,6 +3854,7 @@ test('completing the teen (10대) 10-step curriculum — direct×3(역사·목�
         body: JSON.stringify({
           questions: Array.from({ length: 10 }, (_, i) => ({ id: `teen-fe-${i}`, text: `복습 문제 ${i + 1}`, choices: ['정답', '오답1', '오답2'] })),
           examToken: 'tok-teen-final-exam',
+          examDeadlineAt: Date.now() + 90_000,
           attemptNumber: 1,
           passScore: 100,
         }),
@@ -4288,6 +4387,7 @@ test('a generic (non-staged) tier like junior_20s also gates evolution behind th
         body: JSON.stringify({
           questions: [{ id: 'junior20s-fe-0', text: '복습 문제 1', choices: ['정답', '오답1', '오답2'] }],
           examToken: 'tok-junior20s-final-exam',
+          examDeadlineAt: Date.now() + 90_000,
           attemptNumber: 1,
           passScore: 100,
         }),
@@ -4447,6 +4547,7 @@ test('passing the master_50s (60대) final exam shows a mastery trophy instead o
         body: JSON.stringify({
           questions: [{ id: 'master50s-fe-0', text: '복습 문제 1', choices: ['정답', '오답1', '오답2'] }],
           examToken: 'tok-master50s-final-exam',
+          examDeadlineAt: Date.now() + 90_000,
           attemptNumber: 1,
           passScore: 100,
         }),

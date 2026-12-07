@@ -1551,6 +1551,32 @@ async function run() {
     t.assert(examRes1.body.passScore === 100, '합격 기준은 100점(전부 정답)이다')
     t.assert(examRes1.body.attemptNumber === 1, '첫 시험은 1차 시도다')
 
+    // 2-1) 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 8문제
+    // 기준 90초(문제당 11.25초, 올림)의 절대 마감 시각(examDeadlineAt)
+    // 이 함께 내려온다.
+    t.assert(typeof examRes1.body.examDeadlineAt === 'number', '시험 응답에 절대 마감 시각(examDeadlineAt)이 내려온다')
+    const expectedDeadlineRange = [Date.now() + 90_000 - 2000, Date.now() + 90_000 + 2000]
+    t.assert(
+      examRes1.body.examDeadlineAt >= expectedDeadlineRange[0] && examRes1.body.examDeadlineAt <= expectedDeadlineRange[1],
+      '8문제(90/8=11.25초×8=90초) 기준 제한 시간은 약 90초 뒤가 마감 시각이다',
+    )
+
+    // 2-2) 지시서("새로고침·화면 이탈·모달 재진입으로 시험 시간이
+    // 초기화되지 않도록"): 제출하지 않고 GET을 다시 불러도(새로고침·
+    // 모달 재진입을 흉내) 같은 토큰·같은 문제·같은 마감 시각을 그대로
+    // 돌려받는다 — 새 문제를 다시 뽑지 않는다(Gemini도 다시 호출하지
+    // 않는다).
+    const callCountBeforeResume = geminiCallCount
+    const examResumeRes = mockRes()
+    await characterHandler(noraReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), examResumeRes)
+    t.assert(geminiCallCount === callCountBeforeResume, '진행 중인 시험을 다시 요청해도 Gemini를 다시 호출하지 않는다')
+    t.assert(examResumeRes.body.examToken === examRes1.body.examToken, '같은 examToken을 그대로 돌려받는다(새 시험 아님)')
+    t.assert(examResumeRes.body.examDeadlineAt === examRes1.body.examDeadlineAt, '마감 시각도 그대로다 — 재진입으로 타이머가 늘어나지 않는다')
+    t.assert(
+      JSON.stringify(examResumeRes.body.questions) === JSON.stringify(examRes1.body.questions),
+      '문제 내용도 그대로다(같은 시험을 이어서 보는 것)',
+    )
+
     // 3) 1문제라도 틀리면(부분 점수 없음) 1차 불합격이다 — 아직
     // 차단되지 않고, 틀린 문제만 담은 retakeExamToken/wrongQuestions
     // (id/choices 포함)를 돌려받는다.
@@ -1570,6 +1596,12 @@ async function run() {
       '재시험 화면이 다시 그릴 수 있도록 틀린 문제에 id/choices도 함께 내려온다',
     )
     t.assert(noraNuri.final_exam_attempts === 1, 'DB에도 1차 시도로 기록된다')
+    // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 재시험도
+    // 같은 공식(문제당 11.25초)으로 제한 시간이 새로 정해진다 — 오답
+    // 1문제뿐이므로 약 12초(11.25초 올림)가 마감 시각까지 남아야 한다.
+    t.assert(typeof submit1.body.retakeExamDeadlineAt === 'number', '재시험에도 절대 마감 시각(retakeExamDeadlineAt)이 내려온다')
+    const retakeRemainingMs = submit1.body.retakeExamDeadlineAt - Date.now()
+    t.assert(retakeRemainingMs > 10_000 && retakeRemainingMs <= 13_000, '오답 1문제짜리 재시험의 제한 시간은 약 12초(11.25초 올림)다')
 
     // 3-1) 아직 1차 불합격뿐이므로(2회 미만) '처음부터 다시 키우기'는
     // 아직 선택할 수 없다.

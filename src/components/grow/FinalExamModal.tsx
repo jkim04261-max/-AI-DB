@@ -17,7 +17,20 @@ const COMPANION_LABEL: Record<CompanionType, string> = { nuri: '누리', duri: '
 // 자리에 채워서 같은 "문제 받기 → 답 고르기 → 제출" 화면을 재사용한다
 // (별도 GET 호출 없음). 2차 불합격이면 처음부터 다시 키우기/패스권
 // 구매 선택지를 보여준다.
-const EXAM_DURATION_SECONDS = 5 * 60
+//
+// 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 제한 시간은
+// 더 이상 고정 5분이 아니라, 서버가 발급 시점에 한 번만 정해 토큰에
+// 서명해 넣는 절대 마감 시각(examDeadlineAt, ms epoch)이다 — 이
+// 컴포넌트는 그 값과 자기 시계(Date.now())를 매초 비교해 남은 시간을
+// "다시 계산"할 뿐, 별도의 카운트다운 상태를 직접 줄여나가지 않는다.
+// 그래서 새로고침·화면 이탈(탭 백그라운드로 setTimeout이 지연돼도
+// 다음 틱에 실제 경과 시간만큼 한꺼번에 반영됨)·모달을 닫았다 다시
+// 여는 것(다시 마운트돼도 getFinalExam이 서버에 남아 있는 같은
+// 토큰·같은 마감 시각을 그대로 돌려준다) 중 어느 것으로도 타이머가
+// 다시 늘어나지 않는다.
+function secondsUntil(deadlineAt: number): number {
+  return Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000))
+}
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -63,7 +76,11 @@ export default function FinalExamModal({
   const [examToken, setExamToken] = useState<string | null>(null)
   const [answers, setAnswers] = useState<(number | null)[]>([])
   const [passScore, setPassScore] = useState(100)
-  const [secondsLeft, setSecondsLeft] = useState(EXAM_DURATION_SECONDS)
+  // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 서버가 내려준
+  // 절대 마감 시각 — 이 값 자체는 새 시험을 받을 때만 바뀐다(재진입·
+  // 새로고침으로는 서버가 같은 값을 다시 돌려주므로 안 바뀐다).
+  const [examDeadlineAt, setExamDeadlineAt] = useState<number | null>(null)
+  const [secondsLeft, setSecondsLeft] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -75,6 +92,7 @@ export default function FinalExamModal({
     blocked: boolean
     message: string
     retakeExamToken: string | null
+    retakeExamDeadlineAt: number | null
     wrongQuestions: { id: string; text: string; choices: string[]; correctAnswer: string; explanation: string }[]
     isMasterExam: boolean
     requiresConfirmation: boolean
@@ -100,12 +118,13 @@ export default function FinalExamModal({
     setLoading(true)
     setLoadError(null)
     setResult(null)
-    setSecondsLeft(EXAM_DURATION_SECONDS)
     try {
       const data = await getFinalExam(companionType)
       setQuestions(data.questions)
       setAnswers(data.questions.map(() => null))
       setExamToken(data.examToken)
+      setExamDeadlineAt(data.examDeadlineAt)
+      setSecondsLeft(secondsUntil(data.examDeadlineAt))
       setPassScore(data.passScore)
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : '종합 최종 시험 문제를 불러오는 중 오류가 발생했어요.')
@@ -138,6 +157,7 @@ export default function FinalExamModal({
         blocked: data.blocked,
         message: data.message,
         retakeExamToken: data.retakeExamToken,
+        retakeExamDeadlineAt: data.retakeExamDeadlineAt,
         wrongQuestions: data.wrongQuestions,
         isMasterExam: data.isMasterExam,
         requiresConfirmation: data.requiresConfirmation,
@@ -153,29 +173,36 @@ export default function FinalExamModal({
     }
   }
 
-  // 5분 타이머 — 문제를 불러온 뒤(questions가 있고)부터, 아직 결과가
-  // 없을 때만 돈다. 0이 되면 지금까지 고른 답안 그대로 자동 제출한다.
+  // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 문제를
+  // 불러온 뒤(questions가 있고)부터, 아직 결과가 없을 때만 돈다. 매초
+  // "1씩 빼는" 대신 examDeadlineAt(서버가 정한 절대 마감 시각)과
+  // 지금 시각의 실제 차이를 다시 계산한다 — 탭이 백그라운드에 있다가
+  // 돌아와도(그 사이 setTimeout이 밀려도) 실제 경과 시간만큼 정확히
+  // 반영되고, 0이 되면 지금까지 고른 답안 그대로 자동 제출한다.
   useEffect(() => {
-    if (!questions || result) return
-    if (secondsLeft <= 0) {
+    if (!questions || result || examDeadlineAt === null) return
+    const remaining = secondsUntil(examDeadlineAt)
+    setSecondsLeft(remaining)
+    if (remaining <= 0) {
       void handleSubmit()
       return
     }
-    const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000)
+    const timer = setTimeout(() => setSecondsLeft(secondsUntil(examDeadlineAt)), 1000)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [questions, result, secondsLeft])
+  }, [questions, result, examDeadlineAt, secondsLeft])
 
   // 지시서: "불합격하면 틀린문제만 다시 시험" — 새 GET 없이, 방금 받은
   // retakeExamToken/wrongQuestions로 questions/examToken/answers를 그대로
   // 바꿔 끼워 같은 문제-풀이 화면을 재시험용으로 재사용한다.
   const startRetake = () => {
-    if (!result?.retakeExamToken) return
+    if (!result?.retakeExamToken || result.retakeExamDeadlineAt === null) return
     const retakeQuestions = result.wrongQuestions.map((w) => ({ id: w.id, text: w.text, choices: w.choices }))
     setQuestions(retakeQuestions)
     setAnswers(retakeQuestions.map(() => null))
     setExamToken(result.retakeExamToken)
-    setSecondsLeft(EXAM_DURATION_SECONDS)
+    setExamDeadlineAt(result.retakeExamDeadlineAt)
+    setSecondsLeft(secondsUntil(result.retakeExamDeadlineAt))
     setResult(null)
   }
 
@@ -230,7 +257,15 @@ export default function FinalExamModal({
             <p className="text-sm font-semibold text-cyan-200/80">
               {questions.length}문제를 모두 맞혀야 합격이에요({passScore}점 만점).
             </p>
-            <p data-testid="final-exam-timer" className={`text-lg font-extrabold ${secondsLeft <= 30 ? 'text-rose-300' : 'text-cyan-200'}`}>
+            <p
+              data-testid="final-exam-timer"
+              // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화):
+              // 평소엔 cyan, 30초 이하부터는 노란색 경고, 10초 이하부터는
+              // 빨간색 점멸(animate-pulse)로 긴장감을 더한다.
+              className={`text-lg font-extrabold ${
+                secondsLeft <= 10 ? 'animate-pulse text-rose-400' : secondsLeft <= 30 ? 'text-amber-300' : 'text-cyan-200'
+              }`}
+            >
               ⏱️ {formatTime(secondsLeft)}
             </p>
           </div>

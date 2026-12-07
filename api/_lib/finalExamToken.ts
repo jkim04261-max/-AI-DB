@@ -7,7 +7,23 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 // 클라이언트 응답에는 내려가지 않게 함)이지만, 완전히 별도 토큰이라
 // 서로 바꿔 쓸 수 없다(objective-quiz 토큰으로 final-exam을 채점하려
 // 하거나 그 반대를 시도해도 서명이 안 맞아 거부된다).
-const TOKEN_TTL_MS = 10 * 60 * 1000
+// 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 토큰 자체의
+// 서명 유효 기간(exp)은 더 이상 고정 10분이 아니라 실제 시험 제한
+// 시간(deadlineAt)에 맞춰 동적으로 정해진다(SUBMIT_GRACE_MS 참고) —
+// 아래 signFinalExamToken 참고.
+const SUBMIT_GRACE_MS = 20 * 1000
+
+// 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): "8문제 기준
+// 90초(1분 30초)"를 문제당 시간으로 환산하면 90/8=11.25초다. 연령별
+// 문제 수(questionCount)에 이 단가를 곱해 비례 적용하고, 초 단위로
+// 올림한다 — 예: teen 5문제→57초(56.25 올림), junior_20s 10문제→
+// 113초(112.5 올림). 재시험(오답만 다시 묻는 더 적은 문제 수)도 같은
+// 공식을 그대로 쓴다.
+const SECONDS_PER_QUESTION = 90 / 8
+
+export function finalExamDurationSeconds(questionCount: number): number {
+  return Math.ceil(questionCount * SECONDS_PER_QUESTION)
+}
 
 export interface FinalExamTokenQuestion {
   id: string
@@ -29,6 +45,13 @@ export interface FinalExamTokenPayload {
   // 처리가 다음(실제로는 아직 안 치른) 티어에 잘못 적용될 수 있다.
   tier: string
   questions: FinalExamTokenQuestion[]
+  // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 이 시험의
+  // 제한 시간이 끝나는 절대 시각(ms epoch) — 서버가 발급 시점에
+  // 한 번만 정해 토큰에 서명해 넣는다. 클라이언트는 이 값과 자기
+  // 시계를 비교해 남은 시간을 계산할 뿐이라, 새로고침·화면 이탈·
+  // 모달 재진입으로 다시 마운트돼도(= 같은 토큰을 그대로 들고 있는
+  // 한) 타이머가 다시 늘어나지 않는다.
+  deadlineAt: number
 }
 
 function getAuthSecret(): string {
@@ -48,7 +71,14 @@ function sign(data: string): string {
 }
 
 export function signFinalExamToken(payload: FinalExamTokenPayload): string {
-  const body = { ...payload, exp: Date.now() + TOKEN_TTL_MS }
+  // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 토큰 서명
+  // 유효 기간은 화면에 보이는 제한 시간(payload.deadlineAt)이 끝난
+  // 뒤에도 SUBMIT_GRACE_MS만큼 더 살아 있어야 한다 — 그래야 0초가
+  // 되는 순간 클라이언트가 보내는 자동 제출이 네트워크 지연으로
+  // 조금 늦게 서버에 닿아도 "시험이 만료되었어요" 오류 없이 정상
+  // 채점된다. 자동 제출은 미응답 문항을 전부 오답으로 채워 보내므로
+  // 이 유예 시간 동안 사용자가 추가로 답을 바꿀 길은 없다.
+  const body = { ...payload, exp: payload.deadlineAt + SUBMIT_GRACE_MS }
   const data = Buffer.from(JSON.stringify(body)).toString('base64url')
   return `${data}.${sign(data)}`
 }
@@ -96,7 +126,8 @@ export function verifyFinalExamToken(token: unknown): FinalExamTokenPayload | nu
       !Array.isArray(parsed.questions) ||
       parsed.questions.length === 0 ||
       !parsed.questions.every(isValidQuestion) ||
-      typeof parsed.exp !== 'number'
+      typeof parsed.exp !== 'number' ||
+      typeof parsed.deadlineAt !== 'number'
     ) {
       return null
     }
@@ -108,6 +139,7 @@ export function verifyFinalExamToken(token: unknown): FinalExamTokenPayload | nu
       companionType: parsed.companionType,
       tier: parsed.tier,
       questions: parsed.questions as FinalExamTokenQuestion[],
+      deadlineAt: parsed.deadlineAt,
     }
   } catch {
     return null
