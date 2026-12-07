@@ -978,6 +978,97 @@ test('changing the viewed region shows that region\'s own map/plots and records 
   expect(completeBuildingBody?.plotId).toBe('plot-1')
 })
 
+// 지시서(충청북도·세종특별자치시 건물짓기 지도 교체 및 부지 좌표
+// 수정): 흔한 줄임말 주소("충북 청주")가 충청북도 지도로 정확히
+// 연결되는지(4번 "행정구역 매핑 검증"), 그리고 새로 교체한 두 지도의
+// 실측 부지 수(충북 8곳×10=80개, 세종 6곳×10=60개)가 화면에 그대로
+// 반영되는지 확인한다.
+test('an abbreviated address ("충북 청주") resolves to the 충청북도 map with its newly measured 80 plots, and switching to 세종 shows its 60', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let completeBuildingBody: Record<string, unknown> | null = null
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ characters: [] }) })
+      return true
+    }
+    if (method === 'POST' && !action) {
+      const body = route.request().postDataJSON() as { companionType: string }
+      const created = {
+        id: 1,
+        user_id: USER.id,
+        companion_type: body.companionType,
+        stage: 'child',
+        profession: 'pharmacist',
+        level: 1,
+        exp: 0,
+        address: null,
+        building_built_at: null,
+        building_type: null,
+        building_name: null,
+        building_plot_id: null,
+        building_region_id: null,
+        created_at: new Date().toISOString(),
+      }
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ character: created }) })
+      return true
+    }
+    if (method === 'POST' && action === 'complete-building') {
+      completeBuildingBody = route.request().postDataJSON() as Record<string, unknown>
+      const updated = {
+        id: 1,
+        user_id: USER.id,
+        companion_type: completeBuildingBody.companionType,
+        stage: 'child',
+        profession: 'pharmacist',
+        level: 1,
+        exp: 0,
+        address: completeBuildingBody.address,
+        building_built_at: new Date().toISOString(),
+        building_type: completeBuildingBody.buildingType,
+        building_name: completeBuildingBody.buildingName,
+        building_plot_id: completeBuildingBody.plotId,
+        building_region_id: completeBuildingBody.regionId,
+        created_at: new Date().toISOString(),
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ character: updated }) })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByTestId('character-create-nuri').click()
+  await page.getByTestId('opening-profile-region-input').fill('충북 청주시 흥덕구')
+  await page.getByTestId('opening-profile-start-button').click()
+  await page.getByTestId('town-building-pick-location-button').click()
+
+  await expect(page.getByTestId('town-building-region-button')).toContainText('충청북도')
+  const plots = page.getByTestId('town-building-plot')
+  await expect(plots).toHaveCount(80)
+  await plots.first().click()
+  await expect(page.getByTestId('town-building-selected-plot')).toContainText('부지 1')
+
+  await page.getByTestId('town-building-region-button').click()
+  await page.getByTestId('town-building-region-option-sejong').click()
+  await expect(page.getByTestId('town-building-region-button')).toContainText('세종특별자치시')
+  await expect(page.getByTestId('town-building-selected-plot')).toContainText('지도에서 빈 부지를 클릭하세요.')
+  await expect(plots).toHaveCount(60)
+
+  await plots.first().click()
+  await expect(page.getByTestId('town-building-type-pharmacy')).toHaveAttribute('class', /border-yellow-300/)
+  await page.getByTestId('town-building-name-input').fill('세종약국')
+  await page.getByTestId('town-building-start-button').click()
+  await page.getByTestId('town-building-skip-walk-button').click()
+  await expect(page.getByTestId('town-building-complete-message')).toBeVisible({ timeout: 5000 })
+  await page.getByTestId('town-building-complete-button').click()
+
+  await expect.poll(() => completeBuildingBody).toBeTruthy()
+  expect(completeBuildingBody?.regionId).toBe('sejong')
+  expect(completeBuildingBody?.plotId).toBe('plot-1')
+})
+
 // 지시서 9번: "서로 다른 부지 선택", "상가/회사/학교 건설" 테스트 —
 // 위 테스트가 약국(hospital) 1건을 끝까지 확인했으니, 여기서는 다른
 // 부지·다른 건물 유형(학교)을 골라도 그 조합 그대로 저장 요청에
