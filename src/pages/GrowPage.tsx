@@ -1245,7 +1245,6 @@ export default function GrowPage() {
                       companionType={character.companionType}
                       companionName={COMPANION_LABEL[character.companionType]}
                       ageTier={ageTier}
-                      ageNumber={ageNumber}
                       balanceWon={wallet.balanceWon}
                       errorMessage={feedError}
                       onFeed={handleFeedCharacter}
@@ -1256,7 +1255,6 @@ export default function GrowPage() {
                     <ErrandEventModal
                       companionType={character.companionType}
                       ageTier={ageTier}
-                      ageNumber={ageNumber}
                       onAccept={handleErrandAccept}
                       onDecline={handleErrandDecline}
                     />
@@ -1266,7 +1264,6 @@ export default function GrowPage() {
                     <JobEventModal
                       companionType={character.companionType}
                       ageTier={ageTier}
-                      ageNumber={ageNumber}
                       onComplete={handleJobEventComplete}
                     />
                   )}
@@ -1466,7 +1463,6 @@ export default function GrowPage() {
               companionType={character.companionType}
               tier={tier}
               ageTier={ageTier}
-              ageNumber={ageNumber}
               inventory={inventory}
               onOpenMarket={() => setOpenSheet('market')}
             />

@@ -51,4 +51,12 @@ export const AGE_APPROPRIATE_TOPICS: Record<AgeTier, TopicSuggestion[]> = {
     { title: '업계를 바꾼 사례', content: '이 직업·업계의 흐름을 크게 바꾼 역사적인 사례예요.' },
     { title: '마스터의 철학', content: '이 일을 오래 해온 사람만이 가질 수 있는 일에 대한 태도·철학이에요.' },
   ],
+  // 지시서(50대/60대 독립 티어 분리): 기존 master_50s 예시를 쓰던
+  // 60세 이상 사용자를 위해, master_50s와 같은 결의 "명장급" 예시를
+  // 독립된 master_60s 티어에도 둔다.
+  master_60s: [
+    { title: '명장급 전문 지식', content: '이 직업에서 가장 높은 수준의 전문가만 아는 지식이에요.' },
+    { title: '후학을 지도하는 노하우', content: '오래 이 일을 해온 사람이 후배를 가르칠 때 쓰는 노하우예요.' },
+    { title: '명장의 철학', content: '이 일을 평생 해온 사람만이 가질 수 있는 일에 대한 태도·철학이에요.' },
+  ],
 }

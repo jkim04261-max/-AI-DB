@@ -1,4 +1,4 @@
-// PR #52: 캐릭터 6단계 연령대(Age Tier) — 사용자 승인된 설계대로, DB에는
+// PR #52: 캐릭터 연령대(Age Tier) — 사용자 승인된 설계대로, DB에는
 // 전혀 저장하지 않고 이미 존재하는 character.level에서 그때그때 계산하는
 // 순수 파생값이다(PR #47의 appearanceTierForLevel과 같은 "DB 변경 없이
 // 표시만 분기" 원칙). characters.stage('child'|'adult', 무료회원 시작값
@@ -8,9 +8,18 @@
 // 더 많은 XP가 필요)과 맞춰, "꾸준히 하면 몇 주~몇 달 안에 다음 연령대로"
 // 정도의 체감이 나오도록 고른 값이다 — 실제 밸런스는 코드 상수라 언제든
 // 조정 가능하다.
-export type AgeTier = 'toddler' | 'teen' | 'junior_20s' | 'career_30s' | 'veteran_40s' | 'master_50s'
+//
+// 지시서(누리AI 성장 시스템 강화 — PR 2 선행 확인사항): 50대와 60대는
+// 화면·성장 시스템에서 반드시 독립된 연령 단계여야 한다는 사용자 확인에
+// 따라, 기존에 하나였던 'master_50s'(50~60대 통합)를 'master_50s'(50대)
+// 와 'master_60s'(60대) 두 개의 진짜 티어로 쪼갰다 — 7단계가 됐다.
+// 'master_50s' 식별자 자체는 그대로 둬서 기존 DB의 50~60대 사용자는
+// 자동으로 '50대' 티어에 남는다(소급 강등 아님, 값이 뜻하는 범위가
+// 좁아졌을 뿐). 백엔드 api/_lib/characterAge.ts의 같은 이름의 표와
+// 반드시 같은 값이어야 한다.
+export type AgeTier = 'toddler' | 'teen' | 'junior_20s' | 'career_30s' | 'veteran_40s' | 'master_50s' | 'master_60s'
 
-export const AGE_TIER_ORDER: AgeTier[] = ['toddler', 'teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s']
+export const AGE_TIER_ORDER: AgeTier[] = ['toddler', 'teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s', 'master_60s']
 
 // PR #52 후속 5차: 시작 연령을 2~3살(영유아)에서 8~9살(초등 저학년)로
 // 상향해달라는 요청에 따라 toddler 라벨만 바꿨다 — 내부 식별자
@@ -22,7 +31,8 @@ export const AGE_TIER_LABEL: Record<AgeTier, string> = {
   junior_20s: '20대',
   career_30s: '30대',
   veteran_40s: '40대',
-  master_50s: '50~60대',
+  master_50s: '50대',
+  master_60s: '60대',
 }
 
 // 메뉴/HUD 등에서 "지금 어떤 단계인지" 한 단어로 보여줄 때 쓰는 짧은 이름.
@@ -33,12 +43,15 @@ export const AGE_TIER_STAGE_LABEL: Record<AgeTier, string> = {
   career_30s: '중급 전문가',
   veteran_40s: '베테랑',
   master_50s: '마스터',
+  master_60s: '명장',
 }
 
 // 각 연령대가 시작되는 최소 레벨 — ageTierForLevel이 바로 이 값들로
 // 판정한다(백엔드 api/_lib/characterAge.ts의 같은 이름의 표와 반드시
 // 같아야 한다 — 특히 진화 로직이 이 표를 기준으로 다음 단계의 레벨을
-// 계산한다).
+// 계산한다). 실제 티어 전진은 이제 미션 완료+시험 합격으로만 일어나고,
+// 이 표는 한 번도 게이트를 평가받지 않은 캐릭터의 최초 1회 고정에만
+// 쓰인다.
 export const AGE_TIER_MIN_LEVEL: Record<AgeTier, number> = {
   toddler: 1,
   teen: 5,
@@ -46,6 +59,7 @@ export const AGE_TIER_MIN_LEVEL: Record<AgeTier, number> = {
   career_30s: 20,
   veteran_40s: 30,
   master_50s: 40,
+  master_60s: 50,
 }
 
 export function ageTierForLevel(level: number): AgeTier {
@@ -68,7 +82,8 @@ const AGE_NUMBER_LEVEL_RANGE: Record<AgeTier, [number, number]> = {
   junior_20s: [10, 19],
   career_30s: [20, 29],
   veteran_40s: [30, 39],
-  master_50s: [40, 65],
+  master_50s: [40, 49],
+  master_60s: [50, 65],
 }
 const AGE_NUMBER_AGE_RANGE: Record<AgeTier, [number, number]> = {
   toddler: [8, 9],
@@ -76,10 +91,11 @@ const AGE_NUMBER_AGE_RANGE: Record<AgeTier, [number, number]> = {
   junior_20s: [20, 29],
   career_30s: [30, 39],
   veteran_40s: [40, 49],
-  master_50s: [50, 65],
+  master_50s: [50, 59],
+  master_60s: [60, 65],
 }
 
-// 지시서(8세→10대 레벨업 미작동 버그 수정): PR #63부터 6미션 게이트
+// 지시서(8세→10대 레벨업 미작동 버그 수정): PR #63부터 미션 게이트
 // 진화는 레벨과 무관하게 일어날 수 있다(유닛테스트: "Lv.1이어도
 // 유형별로 정해진 개수를 채우면 즉시 진화한다") — 그래서 "지금 진짜
 // 연령대"는 character.ageTier(서버가 mission_unlocked_tier로 고정해
@@ -107,19 +123,16 @@ export function ageTierIndex(tier: AgeTier): number {
 // 지시서(연령대별 AI 추천(예시) 개수 1개씩 점진적 증가 로직으로 수정):
 // "✨ 예시 만들어주기" 버튼을 한 번 누를 때 한꺼번에 생성되는 예시
 // 개수가 연령대가 올라갈수록 1개씩 늘어난다 — 8~9살(toddler)=1(아이가
-// 부담을 느끼지 않도록 최소화 — 지시서는 "1개(또는 2개)"로 범위를
-// 줬지만, "최소화" 쪽을 택해 1로 정했다), 10대=3, 20대=4, 30대=5,
-// 40대=6, 50대=7, 60대 이상(master_50s 안에서 ageNumber>=60)=8. 60대
-// 분기는 기존 포트레이트 이미지의 50/60대 분기(characterWalking.ts/
-// characterEating.ts의 MASTER_TIER_60S_*)와 똑같은 ageNumber 기준을
-// 재사용한다. api/_lib/characterAge.ts의 같은 이름의 백엔드 사본과
-// 반드시 같은 값이어야 한다 — 실제 생성은 서버(Gemini 배치 호출)가
-// 하므로, 여기서는 화면에 "한 번에 N개" 안내 문구를 보여줄 때만 쓴다.
+// 부담을 느끼지 않도록 최소화), 10대=3, 20대=4, 30대=5, 40대=6, 50대=7,
+// 60대=8. api/_lib/characterAge.ts의 같은 이름의 백엔드 사본과 반드시
+// 같은 값이어야 한다 — 실제 생성은 서버(Gemini 배치 호출)가 하므로,
+// 여기서는 화면에 "한 번에 N개" 안내 문구를 보여줄 때만 쓴다.
 //
-// (PR #124("AI 추천(예시 만들기) 개수에 대한 명확한 지시")에서는 이 표가
-// 8~9살=3 ~ 60대=15로, 2개씩 늘어나는 값이었다. 이번 지시서가 "1개씩
-// 점진적 증가"로 다시 정정해 전체 값을 교체한다 — 하루 무료 클릭 횟수
-// (studyLimit.ts의 DAILY_STUDY_LIMIT=3)는 이번에도 건드리지 않는다.)
+// 지시서(50대/60대 독립 티어 분리): 기존에 master_50s 하나의 티어 안에서
+// ageNumber>=60 분기로 처리하던 "60대" 값을, 이제는 독립된 master_60s
+// 티어의 고유 값으로 뗐다 — selfStudyDraftCountForTier는 더 이상
+// ageNumber 매개변수를 받지 않는다(tier 자체가 50대/60대를 구분하므로
+// 불필요).
 export const SELF_STUDY_DRAFT_COUNT_BY_TIER: Record<AgeTier, number> = {
   toddler: 1,
   teen: 3,
@@ -127,13 +140,10 @@ export const SELF_STUDY_DRAFT_COUNT_BY_TIER: Record<AgeTier, number> = {
   career_30s: 5,
   veteran_40s: 6,
   master_50s: 7,
+  master_60s: 8,
 }
-const MASTER_TIER_60S_SELF_STUDY_DRAFT_COUNT = 8
 
-export function selfStudyDraftCountForTier(tier: AgeTier, ageNumber?: number): number {
-  if (tier === 'master_50s' && ageNumber !== undefined && ageNumber >= 60) {
-    return MASTER_TIER_60S_SELF_STUDY_DRAFT_COUNT
-  }
+export function selfStudyDraftCountForTier(tier: AgeTier): number {
   return SELF_STUDY_DRAFT_COUNT_BY_TIER[tier]
 }
 
@@ -178,3 +188,17 @@ export function ageBlockedMessage(requiredLabel: string): string {
 // 의 scoreFinalExam)가 하고, 여기서는 화면에 합격 기준 숫자를 보여줄
 // 때만 쓴다. 두 사본은 반드시 같은 값이어야 한다.
 export const FINAL_EXAM_PASS_SCORE = 100
+
+// 지시서(누리AI 성장 시스템 고도화 11번): 연령대별 시험 문제 수 —
+// 미션 총량과는 별개의 고정 값. 백엔드 api/_lib/characterAge.ts의
+// 같은 이름의 표와 반드시 같은 값이어야 한다. toddler(8세)는 "기존
+// 8세 콘텐츠 보존" 지시로 기존 8문제 그대로 둔다.
+export const FINAL_EXAM_QUESTION_COUNT_BY_TIER: Record<AgeTier, number> = {
+  toddler: 8,
+  teen: 12,
+  junior_20s: 14,
+  career_30s: 16,
+  veteran_40s: 20,
+  master_50s: 22,
+  master_60s: 24,
+}

@@ -122,6 +122,7 @@ const AGE_TIER_HEAD_SCALE: Record<AgeTier, number> = {
   career_30s: 1,
   veteran_40s: 1,
   master_50s: 1,
+  master_60s: 1,
 }
 const AGE_TIER_BODY_SCALE: Record<AgeTier, number> = {
   toddler: 0.78,
@@ -130,6 +131,7 @@ const AGE_TIER_BODY_SCALE: Record<AgeTier, number> = {
   career_30s: 1,
   veteran_40s: 1,
   master_50s: 1,
+  master_60s: 1,
 }
 const HEAD_PIVOT_Y = 116 // 머리(반지름 44, 중심 y=72)의 아래쪽 끝 — 목과 만나는 지점
 const BODY_PIVOT_Y = 120 // 몸통 사각형의 윗변 — 목깃이 달리는 지점

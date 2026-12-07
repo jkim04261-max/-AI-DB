@@ -9,7 +9,7 @@ import {
   type StudyDraft,
 } from '../../context/GrowthContext'
 import { PROFESSION_LABEL, type ProfessionId } from '../../data/characterProfessions'
-import { AGE_TIER_LABEL, ageNumberForTier, selfStudyDraftCountForTier, type AgeTier } from '../../data/characterAge'
+import { AGE_TIER_LABEL, selfStudyDraftCountForTier, type AgeTier } from '../../data/characterAge'
 import { AGE_APPROPRIATE_TOPICS } from '../../data/ageAppropriateTopics'
 import { MISSION_TYPES, MISSION_TYPE_LABEL, MISSION_TYPE_ICON, type MissionType, type MissionProgress } from '../../data/characterMissions'
 import { KNOWLEDGE_CATEGORIES, KNOWLEDGE_CATEGORY_LABEL, KNOWLEDGE_CATEGORY_ICON, type KnowledgeCategory } from '../../data/knowledgeCategories'
@@ -134,7 +134,7 @@ export default function InteractionPanel({
   // 문구("한 번에 N개의 예시를 만들어줘요")에 쓸 값 — 실제 생성은
   // 항상 서버 응답(studyGenerate의 exampleCount/drafts)이 기준이고,
   // 이 값은 버튼을 누르기 전에 미리 몇 개가 나올지 보여주는 안내용이다.
-  const exampleCountForThisCharacter = selfStudyDraftCountForTier(characterAgeTier, ageNumberForTier(characterAgeTier, character.level))
+  const exampleCountForThisCharacter = selfStudyDraftCountForTier(characterAgeTier)
   // PR #65: profession==='custom'일 때는 PROFESSION_LABEL 대신 캐릭터가
   // 실제로 입력한 직업명을 보여준다 — 기존 49개 직업은 1바이트도 안 바뀜.
   const professionLabel = profession === 'custom' ? character.customProfessionLabel ?? PROFESSION_LABEL.custom : PROFESSION_LABEL[profession]
@@ -306,7 +306,14 @@ export default function InteractionPanel({
   // 따로 저장하지 않음) 새로고침·재로그인 후에도 missionProgress만으로
   // 항상 정확한 단계로 복원된다.
   const isTeenStagedFlow = characterAgeTier === 'teen'
-  type TeenStep = 'direct' | 'multiple' | 'card_game' | 'sequence_order' | 'categorize' | 'complete'
+  // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안)
+  // PR 1: teen(10대)의 필수 미션이 10개(직접입력5+객관식2+미니게임3)
+  // 에서 17개(직접입력7+객관식4+AI추천3+미니게임3)로 늘었다 — 기존
+  // 10단계의 순서·구성은 그대로 두고(①~⑩이 바뀌면 이미 진행 중이던
+  // 사용자의 자리가 흔들린다), 그 뒤에 새 슬롯(direct×2, multiple×2,
+  // direct_subjective×3)을 이어 붙인다. direct_subjective는 "AI추천"
+  // 카테고리(mission_type='subjective') 전용 새 직접입력 단계다.
+  type TeenStep = 'direct' | 'direct_subjective' | 'multiple' | 'card_game' | 'sequence_order' | 'categorize' | 'complete'
   const TEEN_STEP_SEQUENCE: Exclude<TeenStep, 'complete'>[] = [
     'direct',
     'direct',
@@ -318,9 +325,17 @@ export default function InteractionPanel({
     'sequence_order',
     'categorize',
     'direct',
+    'direct',
+    'direct',
+    'multiple',
+    'multiple',
+    'direct_subjective',
+    'direct_subjective',
+    'direct_subjective',
   ]
   const TEEN_STEP_MISSION_TYPE: Record<Exclude<TeenStep, 'complete'>, MissionType> = {
     direct: 'knowhow',
+    direct_subjective: 'subjective',
     multiple: 'objective',
     card_game: 'card_game',
     sequence_order: 'sequence_order',
@@ -341,15 +356,32 @@ export default function InteractionPanel({
     return 'complete'
   })()
   const isTeenDirectStep = isTeenStagedFlow && teenStep === 'direct'
-  // 직접입력 단계(①②③⑦⑩)마다 주제가 다르므로(역사→목적→자격→노하우→
-  // 핵심지식), 지금이 knowhow의 몇 번째 확정인지(1~5)로 그 주제를
-  // 고른다 — TEEN_STEP_SEQUENCE에서 knowhow가 등장하는 순서와 정확히
-  // 같은 순서다.
-  const TEEN_DIRECT_TOPIC_LABELS = ['직업의 역사', '직업의 목적', '필요한 능력과 자격', '실무 경험과 노하우', '직업 핵심 지식']
+  // 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안)
+  // PR 1: 새로 추가된 direct_subjective(AI추천 카테고리) 단계 — knowhow
+  // 와 같은 "직접 입력하기" 카드를 쓰지만, 저장 시 mission_type이
+  // subjective로 태깅된다(아래 setMissionType 분기 참고).
+  const isTeenDirectSubjectiveStep = isTeenStagedFlow && teenStep === 'direct_subjective'
+  // 직접입력 단계(①②③⑦⑩⑪⑫)마다 주제가 다르므로(역사→목적→자격→
+  // 노하우→핵심지식→심화 실무→전문 사례), 지금이 knowhow의 몇 번째
+  // 확정인지로 그 주제를 고른다 — TEEN_STEP_SEQUENCE에서 knowhow가
+  // 등장하는 순서와 정확히 같은 순서다. 새로 늘어난 2자리(⑪⑫)는
+  // 기존 5개 뒤에 이어 붙인다.
+  const TEEN_DIRECT_TOPIC_LABELS = [
+    '직업의 역사',
+    '직업의 목적',
+    '필요한 능력과 자격',
+    '실무 경험과 노하우',
+    '직업 핵심 지식',
+    '심화 실무 지식',
+    '전문 사례 연구',
+  ]
   const teenDirectTopicIndex = Math.min(Math.max((missionProgress?.byType.knowhow.confirmed ?? 0), 0), TEEN_DIRECT_TOPIC_LABELS.length - 1)
   const teenDirectTopicLabel = TEEN_DIRECT_TOPIC_LABELS[teenDirectTopicIndex]
-  // toddlerQuestionNumber와 같은 원리 — 지금이 10문제 중 몇 번째인지.
-  const teenQuestionNumber = Math.min((missionProgress?.confirmedTotal ?? 0) + 1, 10)
+  // direct_subjective(AI추천) 단계도 몇 번째인지 보여준다 — subjective
+  // 확정 개수를 그대로 쓴다(요구 개수 3개 모두 같은 라벨이라도 무방).
+  const teenDirectSubjectiveIndex = Math.max(missionProgress?.byType.subjective.confirmed ?? 0, 0)
+  // toddlerQuestionNumber와 같은 원리 — 지금이 17문제 중 몇 번째인지.
+  const teenQuestionNumber = Math.min((missionProgress?.confirmedTotal ?? 0) + 1, TEEN_STEP_SEQUENCE.length)
   // 선택지에서 고르기(칩)/직접 입력하기 카드를 보여줄지 — toddler는
   // 직접입력 하위 단계(①)에서만, teen은 직접입력 하위 단계(①·③·⑤)
   // 에서만.
@@ -383,7 +415,7 @@ export default function InteractionPanel({
     !missionProgressBlockedByError &&
     !pendingEvolutionConfirm &&
     (!isToddlerStagedFlow || isToddlerDirectStep) &&
-    (!isTeenStagedFlow || isTeenDirectStep) &&
+    (!isTeenStagedFlow || isTeenDirectStep || isTeenDirectSubjectiveStep) &&
     !genericTierComplete
 
   const [title, setTitle] = useState('')
@@ -394,7 +426,7 @@ export default function InteractionPanel({
   // 이어서 수정해도 바뀌지 않는다 — 예시를 고치는 것과 처음부터 직접
   // 쓰는 것을 구분하기 위해).
   const [missionType, setMissionType] = useState<MissionType | null>(null)
-  const markManualEdit = () => setMissionType((prev) => prev ?? 'knowhow')
+  const markManualEdit = () => setMissionType((prev) => prev ?? (isTeenDirectSubjectiveStep ? 'subjective' : 'knowhow'))
   // PR #65: 지식 카드 10종 분류(선택값) — missionType(입력 방식)과는
   // 독립된 축이라 별도 state로 관리한다. 안 골라도 저장은 그대로 된다.
   const [knowledgeCategory, setKnowledgeCategory] = useState<KnowledgeCategory | null>(null)
@@ -574,7 +606,7 @@ export default function InteractionPanel({
   const applyTopicSuggestion = (topic: { title: string; content: string }) => {
     setTitle(topic.title)
     setContent(topic.content)
-    setMissionType(isToddlerDirectStep || isTeenDirectStep ? 'knowhow' : 'objective')
+    setMissionType(isToddlerDirectStep || isTeenDirectStep ? 'knowhow' : isTeenDirectSubjectiveStep ? 'subjective' : 'objective')
     setVerification(null)
     setVerifiedSnapshot(null)
     setVerificationToken(null)
@@ -802,13 +834,14 @@ export default function InteractionPanel({
                 오해를 샀다(실제로 10대 이상은 시험 없이 진화하지
                 않는다) — 미션을 다 채웠는데 아직 시험 전이면, 아래
                 "종합 최종 시험 보기" 진입 블록이 그 자리를 대신하므로
-                여기서는 안내 문구를 띄우지 않는다. master_50s(60대
-                최종 마스터 시험)만, 실제로 합격한 뒤에(allConfirmed
-                만으로가 아니라 finalExamPassed로 판정) 트로피를
-                보여준다. */}
-            {missionProgress.allConfirmed && missionProgress.ageTier === 'master_50s' && missionProgress.finalExamPassed && (
+                여기서는 안내 문구를 띄우지 않는다. 지시서(50대/60대
+                독립 티어 분리): master_60s(60대, 다음 티어가 없는 진짜
+                마지막 단계)만 "명장" 트로피를 보여준다 — master_50s는
+                이제 더 이상 마지막 단계가 아니므로(60대로 성장이
+                남아있음) 이 트로피 문구를 보여주지 않는다. */}
+            {missionProgress.allConfirmed && missionProgress.ageTier === 'master_60s' && missionProgress.finalExamPassed && (
               <span data-testid="master-exam-passed" className="text-sm font-bold text-amber-300">
-                🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!
+                🏆 60대 최종 시험 합격! 명장AI로 인증되었어요!
               </span>
             )}
           </div>
@@ -1087,10 +1120,7 @@ export default function InteractionPanel({
       )}
       {isToddlerStagedFlow && toddlerStep === 'complete' && !pendingEvolutionConfirm && (
         <div data-testid="toddler-staged-flow-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
-          <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
-          <p className="text-sm font-semibold text-emerald-200/70">
-            지금까지 배운 내용으로 종합 최종 시험을 보면 10대로 올라갈 수 있어요.
-          </p>
+          <p className="text-base font-bold text-emerald-300">모든 학습을 완료했어요! 종합 최종 시험에 합격하면 다음 연령대로 성장할 수 있어요!</p>
           <button
             type="button"
             data-testid="open-final-exam-button"
@@ -1112,15 +1142,15 @@ export default function InteractionPanel({
             //
             // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선):
             // 시험 합격과 연령대 성장 확정을 분리한 뒤로는, nextAgeTier가
-            // 있는(=master_50s가 아닌) 티어는 이 시점에 아직 진화하지
-            // 않았다(모달 안의 EvolutionConfirmCard가 축하 메시지를
-            // 이미 보여주므로 채팅 줄을 또 띄우지 않는다) — 실제
-            // "성장했어요" 알림은 onEvolutionConfirmed에서만 보낸다.
-            // nextAgeTier가 없으면(master_50s) 이 시점에 이미 마스터
-            // 인증까지 끝난 상태라 바로 알린다.
+            // 있는 티어는 이 시점에 아직 진화하지 않았다(모달 안의
+            // EvolutionConfirmCard가 축하 메시지를 이미 보여주므로 채팅
+            // 줄을 또 띄우지 않는다) — 실제 "성장했어요" 알림은
+            // onEvolutionConfirmed에서만 보낸다. 지시서(50대/60대 독립
+            // 티어 분리): nextAgeTier가 없으면(이제는 master_60s) 이
+            // 시점에 이미 명장 인증까지 끝난 상태라 바로 알린다.
             setMissionProgress(progress)
             if (!progress?.nextAgeTier) {
-              pushLine('character', '🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!')
+              pushLine('character', '🏆 60대 최종 시험 합격! 명장AI로 인증되었어요!')
               flashPose('happy', 2500)
             }
           }}
@@ -1229,10 +1259,7 @@ export default function InteractionPanel({
           현상의 직접 원인). */}
       {isTeenStagedFlow && teenStep === 'complete' && !pendingEvolutionConfirm && (
         <div data-testid="teen-staged-flow-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
-          <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
-          <p className="text-sm font-semibold text-emerald-200/70">
-            지금까지 배운 내용으로 종합 최종 시험에 합격하면 {missionProgress?.nextAgeTierLabel}로 성장할 수 있어요.
-          </p>
+          <p className="text-base font-bold text-emerald-300">모든 학습을 완료했어요! 종합 최종 시험에 합격하면 다음 연령대로 성장할 수 있어요!</p>
           <button
             type="button"
             data-testid="open-final-exam-button"
@@ -1243,25 +1270,26 @@ export default function InteractionPanel({
           </button>
         </div>
       )}
-      {/* 지시서(전 연령대 종합 최종 시험 시스템): junior_20s~master_50s
-          (20대~50~60대)는 toddler/teen 같은 고정 순서 흐름이 없어 이
-          진입점 자체가 아예 없었다 — allConfirmed가 돼도 입력 카드만
-          무한히 보이고(showDirectInputCards가 위에서 이미 꺼졌으니
-          아무것도 안 보이는 빈 화면이 됐을 것) 시험 버튼이 없었다.
-          master_50s(60대)는 다음 연령대가 없는 마지막 단계라, 이미
-          합격했다면(finalExamPassed) 버튼 대신 트로피만 보여준다
-          (재응시 자체도 서버가 거부한다 — 중복 응시/중복 보상 방지). */}
+      {/* 지시서(전 연령대 종합 최종 시험 시스템, 50대/60대 독립 티어
+          분리): junior_20s~master_60s(20대~60대)는 toddler/teen 같은
+          고정 순서 흐름이 없어 이 진입점 자체가 아예 없었다 —
+          allConfirmed가 돼도 입력 카드만 무한히 보이고
+          (showDirectInputCards가 위에서 이미 꺼졌으니 아무것도 안
+          보이는 빈 화면이 됐을 것) 시험 버튼이 없었다. master_60s(60대)
+          는 다음 연령대가 없는 진짜 마지막 단계라, 이미 합격했다면
+          (finalExamPassed) 버튼 대신 트로피만 보여준다(재응시 자체도
+          서버가 거부한다 — 중복 응시/중복 보상 방지). */}
       {genericTierComplete && !pendingEvolutionConfirm &&
         (missionProgress?.finalExamPassed ? (
           <div data-testid="generic-tier-master-passed" className="flex flex-col gap-2 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4">
-            <p className="text-base font-bold text-amber-200">🏆 60대 최종 마스터 시험 합격! 마스터(명장)로 인증되었어요!</p>
+            <p className="text-base font-bold text-amber-200">🏆 60대 최종 시험 합격! 명장AI로 인증되었어요!</p>
           </div>
         ) : (
           <div data-testid="generic-tier-complete" className="flex flex-col gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-400/5 p-4">
-            <p className="text-base font-bold text-emerald-300">오늘 학습을 모두 마쳤어요! 🎉</p>
-            <p className="text-sm font-semibold text-emerald-200/70">
-              지금까지 배운 내용으로 종합 최종 시험에 합격하면{' '}
-              {missionProgress?.nextAgeTierLabel ? `${missionProgress.nextAgeTierLabel}로 성장할 수 있어요.` : '60대 최종 마스터로 인증받을 수 있어요.'}
+            <p className="text-base font-bold text-emerald-300">
+              {missionProgress?.nextAgeTierLabel
+                ? '모든 학습을 완료했어요! 종합 최종 시험에 합격하면 다음 연령대로 성장할 수 있어요!'
+                : '모든 학습을 완료했어요! 종합 최종 시험에 합격하면 명장AI로 인증받을 수 있어요!'}
             </p>
             <button
               type="button"
@@ -1287,6 +1315,8 @@ export default function InteractionPanel({
         {isTeenStagedFlow && (
           <p data-testid="teen-direct-step-label" className="text-sm font-bold text-cyan-300/80">
             {teenStep === 'direct' && `${teenQuestionNumber}번째 문제 · 직접 입력하기 — ${teenDirectTopicLabel}`}
+            {teenStep === 'direct_subjective' &&
+              `${teenQuestionNumber}번째 문제 · AI추천 지식 작성 (${teenDirectSubjectiveIndex + 1}/${missionProgress?.byType.subjective.required ?? 3})`}
           </p>
         )}
         {isToddlerStagedFlow && (
