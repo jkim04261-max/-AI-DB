@@ -5,18 +5,14 @@
 // 지역 하나당 {id, label, mapSrc, plots}만 갖는 평평한 구조로 둔다.
 //
 // 부지 좌표는 각 지역 지도 이미지(원본 비율 그대로, object-cover로
-// 표시) 위의 백분율 좌표다. 아직 고화질 개별 원본으로 교체하지 못한
-// 2개 지역(세종·충북)은 공유 템플릿 좌표
-// ([[14,68],[30,36],[50,15],[85,32],[85,72]])를 기본으로 쓰고,
-// 겹치는 부지(건물 옥상·하천·도로와 겹침)만 제외했다 — 무리하게
-// 배치하지 말고 "추가 이미지가 필요한 지역"으로 보고하라는 지시에
-// 따른 것이다(최종 보고서에 지역별 제외 내역을 명시한다). 나머지
-// 15개 지역은 실제 고해상도 개별 원본을 받아, 그 그림에 그려진 빈
-// 부지 핀/사각형의 실제 위치를 직접 측정해 전용 좌표를 썼다 — 대부분
-// 5곳이지만, 대구·경기·부산(교체 전)은 그림에 실제로 그려진 빈
-// 부지 수가 각각 6/6/6(부산은 교체 후 5)으로 측정돼 그 수 그대로
-// 등록했다(부지 수를 5개로 맞추려고 실제 있는 부지를 빼거나 없는
-// 부지를 지어내지 않았다).
+// 표시) 위의 백분율 좌표다. 17개 지역 전부 실제 고해상도 개별 원본을
+// 받아, 그 그림에 그려진 빈 부지 핀/사각형의 실제 위치를 직접 측정해
+// 전용 좌표를 썼다(공유 템플릿은 더 이상 쓰지 않는다 — 2026-12
+// 세종·충북 교체로 마지막 2곳도 전용 좌표로 바뀌었다) — 대부분 5곳
+// 이지만, 대구·경기·충북(8곳)·부산(교체 전)은 그림에 실제로 그려진
+// 빈 부지 수가 각각 6/6/8/6(부산은 교체 후 5, 세종은 6)으로 측정돼
+// 그 수 그대로 등록했다(부지 수를 5개로 맞추려고 실제 있는 부지를
+// 빼거나 없는 부지를 지어내지 않았다).
 //
 // 지시서(2026-12 긴급 수정 — 지도 화질·타지역 노출 점검): 아직도
 // 공유 템플릿을 쓰는 지역의 기존 이미지는 애초에 사용자가 제공한
@@ -35,8 +31,22 @@
 // 분석(ImageMagick -connected-components)으로 각 그림에 실제로
 // 그려진 빈 잔디 부지의 중심 좌표를 측정해 전용 좌표로 등록했다
 // (다음으로 큰 블록과 면적 차이가 뚜렷해 경계가 명확함).
-// 아직도 공유 템플릿을 쓰는 "신규 제작 필요" 지역은 세종·충북 2곳만
-// 남았다(최종 보고서 참고).
+//
+// 지시서(충청북도·세종특별자치시 건물짓기 지도 교체 및 부지 좌표
+// 수정): 마지막으로 남아 있던 "신규 제작 필요" 2개 지역(세종·충북)을
+// 사용자가 보내준 고해상도 개별 원본으로 교체했다. 원본(1671×941,
+// 1672×941)은 다른 15개 지역의 표준 비율(1920×895, 약 2.145:1)보다
+// 세로로 길어, 비율을 왜곡하지 않도록 위쪽 30px·아래쪽 132px를 잘라
+// (타이틀 배지와 건물·부지가 모두 보존되는 선에서 라벨이 위쪽에
+// 가깝다는 것을 실제로 확인한 뒤) 1671×779 비율로 맞추고 나서
+// 1920×895로 업스케일했다(크롭 후 리사이즈라 좌표계 왜곡 없음). 다른
+// 15개 지역과 같은 방식(numpy/scipy 기반 색상 연결요소 분석 —
+// g-r>40, g-b>90인 밝은 연두색 평면 영역만 선택해 텍스처가 있는
+// 나무·숲과 구분)으로 실제로 그려진 빈 잔디 부지를 찾았다 — 운동장
+// 트랙(축구장)은 연두색이지만 빈 "건설 가능 부지"가 아니므로 좌표에서
+// 제외했다. 충북은 8곳, 세종은 6곳이 측정되어 그 수 그대로 등록했다
+// (5개로 맞추려고 실제 있는 부지를 빼거나 없는 부지를 지어내지
+// 않았다). 이로써 "신규 제작 필요" 목록은 비었다.
 
 export interface TownPlot {
   id: string
@@ -101,28 +111,9 @@ function subdivideLargePlots(largePlots: LargeTownPlot[]): TownPlot[] {
   )
 }
 
-const SHARED_TEMPLATE: [number, number][] = [
-  [14, 68],
-  [30, 36],
-  [50, 15],
-  [85, 32],
-  [85, 72],
-]
-
 // 소형 부지로 쪼개기 전의 "대형 부지" 1개 — 지금까지 이 파일에 쓰던
 // 좌표 그대로다(largePlotGroup이 없을 뿐).
 type LargeTownPlot = Omit<TownPlot, 'largePlotGroup'>
-
-function templatePlots(excludeIndexes: number[] = []): LargeTownPlot[] {
-  return SHARED_TEMPLATE.map((_, i) => i)
-    .filter((i) => !excludeIndexes.includes(i))
-    .map((i) => ({
-      id: `plot-${i + 1}`,
-      label: `부지 ${i + 1}`,
-      left: SHARED_TEMPLATE[i][0],
-      top: SHARED_TEMPLATE[i][1],
-    }))
-}
 
 // 17개 지역 지도는 public/assets/town/regions/*.webp에 있다 — Vite가
 // 빌드 타임에 처리하는 src/assets 자산과 달리, public/ 밑의 파일은
@@ -256,7 +247,24 @@ const TOWN_REGIONS_RAW: { id: string; label: string; mapSrc: string; plots: Larg
       { id: 'plot-5', label: '부지 5', left: 30.3, top: 33.1 },
     ],
   },
-  { id: 'sejong', label: '세종특별자치시', mapSrc: regionImageSrc('sejong'), plots: templatePlots() },
+  // 세종특별자치시: 2026-12 사용자가 보내준 고해상도 개별 원본(시청·
+  // 시의회·정부기관 중앙 청사+조치원읍·전의면·소정면·전동면·연서면·
+  // 연기면·장군면·금남면·부강면·연동면 읍면 라벨 랜드마크로 식별)으로
+  // 교체 — 색상 연결요소 분석에서 운동장 트랙을 제외하고 실측 좌표
+  // 6곳을 등록했다.
+  {
+    id: 'sejong',
+    label: '세종특별자치시',
+    mapSrc: regionImageSrc('sejong'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 40.19, top: 29.59 },
+      { id: 'plot-2', label: '부지 2', left: 61.87, top: 23.94 },
+      { id: 'plot-3', label: '부지 3', left: 28.26, top: 40.95 },
+      { id: 'plot-4', label: '부지 4', left: 77.57, top: 41.53 },
+      { id: 'plot-5', label: '부지 5', left: 43.18, top: 78.63 },
+      { id: 'plot-6', label: '부지 6', left: 72.46, top: 79.72 },
+    ],
+  },
   // 경기도: 2026-12 사용자가 보내준 고해상도 개별 원본(타원형 경기장+
   // 돔+탑+강 다리+놀이터 랜드마크로 식별)으로 교체 — 대구와 마찬가지로
   // 면적 상위 6개 블록이 전부 뚜렷한 사각형 빈 잔디로 확인되어 6곳
@@ -290,7 +298,26 @@ const TOWN_REGIONS_RAW: { id: string; label: string; mapSrc: string; plots: Larg
       { id: 'plot-5', label: '부지 5', left: 28.6, top: 35.5 },
     ],
   },
-  { id: 'chungbuk', label: '충청북도', mapSrc: regionImageSrc('chungbuk'), plots: templatePlots([1]) },
+  // 충청북도: 2026-12 사용자가 보내준 고해상도 개별 원본(충청북도
+  // 도청 중앙 청사+분수광장+학교 운동장+공단 크레인+등대+다리
+  // 랜드마크로 식별)으로 교체 — 색상 연결요소 분석에서 운동장 트랙을
+  // 제외하고 실측 좌표 8곳을 등록했다(다른 지역보다 빈 잔디 부지가
+  // 많이 그려져 있어 8곳 그대로 등록 — 대구·경기와 같은 원칙).
+  {
+    id: 'chungbuk',
+    label: '충청북도',
+    mapSrc: regionImageSrc('chungbuk'),
+    plots: [
+      { id: 'plot-1', label: '부지 1', left: 40.39, top: 25.16 },
+      { id: 'plot-2', label: '부지 2', left: 61.01, top: 26.25 },
+      { id: 'plot-3', label: '부지 3', left: 27.02, top: 35.37 },
+      { id: 'plot-4', label: '부지 4', left: 80.25, top: 38.90 },
+      { id: 'plot-5', label: '부지 5', left: 32.47, top: 67.14 },
+      { id: 'plot-6', label: '부지 6', left: 69.27, top: 62.97 },
+      { id: 'plot-7', label: '부지 7', left: 69.00, top: 86.97 },
+      { id: 'plot-8', label: '부지 8', left: 49.82, top: 87.42 },
+    ],
+  },
   // 충청남도: 2026-12 사용자가 보내준 고해상도 개별 원본(등대+사장교+
   // 갯벌+언덕 위 성곽문+황금 들판+온실 랜드마크로 식별)으로 교체 —
   // ImageMagick 색상 연결요소 분석(연두색 잔디 마스크)에서 면적
@@ -416,10 +443,26 @@ export function plotSpanIds(region: TownRegion, anchorPlotId: string, span: numb
 // 프로필의 자유 입력 "지역/주소" 문구에서 17개 지역 중 하나를
 // 최선으로 추정한다(완전 자동 연동용 구조화 필드가 아직 없으므로
 // best-effort 매칭) — 못 찾으면 null(화면이 지역 선택을 보여준다).
+// 지시서(충청북도·세종특별자치시 건물짓기 지도 교체 — 4번 "행정구역
+// 매핑 검증"): "충북", "세종", "세종시" 같은 흔한 줄임말은 label에서
+// 끝 접미사("도"/"특별자치시")만 떼는 기존 규칙으로는 못 찾는다
+// ("충청북도".replace(...)="충청북"인데 "충북"은 그 부분문자열이
+// 아니다) — 이 두 지역에 한해서만 별도 별칭을 추가한다(다른 15개
+// 지역의 기존 매칭 동작은 건드리지 않는다).
+const REGION_ALIASES: Record<string, string[]> = {
+  chungbuk: ['충북'],
+  sejong: ['세종'],
+}
+
 export function guessRegionIdFromAddress(address: string | null | undefined): string | null {
   if (!address) return null
   const text = address.trim()
   if (!text) return null
-  const found = TOWN_REGIONS.find((r) => text.includes(r.label) || text.includes(r.label.replace(/(특별시|광역시|특별자치시|특별자치도|도)$/, '')))
+  const found = TOWN_REGIONS.find(
+    (r) =>
+      text.includes(r.label) ||
+      text.includes(r.label.replace(/(특별시|광역시|특별자치시|특별자치도|도)$/, '')) ||
+      (REGION_ALIASES[r.id] ?? []).some((alias) => text.includes(alias)),
+  )
   return found?.id ?? null
 }
