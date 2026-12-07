@@ -59,6 +59,7 @@ import {
   selfStudyDraftCountForTier,
   objectiveQuizChoiceCountForTier,
   scoreFinalExam,
+  isFinalExamPassing,
   FINAL_EXAM_PASS_SCORE,
   isFinalExamPassBlockedForTier,
   MISSIONS_REQUIRED_TOTAL_BY_TIER,
@@ -1984,9 +1985,12 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
     }))
     const correctCount = results.filter((r) => r.correct).length
     const score = scoreFinalExam(correctCount, resolvedQuestions.length)
-    // 지시서: "8개 모두 합격해야" — 환산 점수(표시용)와는 별개로, 실제
-    // 합격 여부는 정답 개수가 전체 문제 수와 정확히 같을 때만이다.
-    const passed = correctCount === resolvedQuestions.length
+    // 지시서(종합 최종 시험 확대 및 명장 AI 희소성 강화 — 3번): 합격
+    // 기준은 "실제 정답률 90% 이상"이다. 화면 표시용 환산 점수
+    // (scoreFinalExam, Math.round)와는 별개로, 반올림 오차로 89.5%가
+    // 부당하게 합격하지 않도록 isFinalExamPassing이 정수 비교로 직접
+    // 판정한다(최초 시험·재시험 동일 기준 — 재시험도 90% 이상 필요).
+    const passed = isFinalExamPassing(correctCount, resolvedQuestions.length)
 
     if (passed) {
       // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 합격하면
@@ -2018,7 +2022,7 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
         // 설계해야 한다(최종 보고서에 명시). 이 명장 인증은 누리AI
         // 플랫폼 내부 타이틀일 뿐, 실제 국가 자격증·공인 전문 자격과는
         // 무관하다.
-        const message = `🏆 60대 최종 시험 합격이에요! ${score}점(모두 정답)을 받았어요. ${AGE_TIER_STAGE_LABEL.master_60s}AI로 공식 인증되었습니다!`
+        const message = `🏆 60대 최종 시험 합격이에요! ${score}점(90점 이상)을 받았어요. ${AGE_TIER_STAGE_LABEL.master_60s}AI로 공식 인증되었습니다!`
         res.status(200).json({
           passed: true,
           score,
@@ -2220,12 +2224,19 @@ async function handlePurchaseFinalExamPass(req: VercelRequest, res: VercelRespon
   }
 }
 
-// 지시서(8~9세 문제 유형 변경 및 종합 최종 시험/패스권 시스템) 3번: "패스권을
-// 구매하지 않고 '처음부터 다시 키우기'를 선택하면 유저의 8~9세 진행도가
-// 모두 초기화" — 사용자 확인(요청 확인): 레벨/경험치/진행도만 리셋한다
-// (직업 선택은 유지, character_knowledge_entries도 실제로 지우지 않는
-// 소프트 리셋 — reset_at 이후 저장만 진행도로 집계한다. 두 번째 불합격
-// (final_exam_attempts>=2) 뒤에만 선택 가능 — 그 전에는 재시험이 먼저다.
+// 지시서(종합 최종 시험 확대 및 명장 AI 희소성 강화 — 3번 "합격 및
+// 재시험 기준 변경"): "재시험 불합격 시 해당 연령의 필수 학습 미션을
+// 다시 수행한다" + "이전 연령의 정상적인 합격 및 성장 기록은 유지한다"
+// — 예전에는(완전 초기화, level=1 + mission_unlocked_tier=NULL) 이
+// 두 번째 불합격 경로가 캐릭터를 통째로 toddler로 되돌려 이전에 이미
+// 합격해 올라온 연령대의 성장 기록을 전부 지워버렸다. 이제는 "해당
+// 연령(현재 티어)만 다시 키우기"로 바꾼다 — level/exp/
+// mission_unlocked_tier는 전혀 건드리지 않고, reset_at만 지금 시각으로
+// 갱신해 getMissionProgress가 그 이후 저장분만 다시 세도록 한다(기존
+// character_knowledge_entries 원본도 삭제하지 않는 소프트 리셋 — 노하우
+// 원본·포인트·아이템·이전 연령 진화 기록은 전혀 건드리지 않는다). 두
+// 번째 불합격(final_exam_attempts>=2) 뒤에만 선택 가능 — 그 전에는
+// 재시험이 먼저다.
 async function handleResetCharacterProgress(req: VercelRequest, res: VercelResponse, userId: number) {
   const { companionType } = (req.body ?? {}) as { companionType?: unknown }
 
@@ -2238,10 +2249,6 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
       return
     }
 
-    // 지시서(전 연령대 종합 최종 시험 시스템): "처음부터 다시 키우기"도
-    // 더 이상 8~9세 전용이 아니다 — 어느 연령대든 종합 최종 시험에
-    // 두 번 불합격하면 이 경로로 완전 초기화(level=1)할 수 있다(기존
-    // toddler용 소프트 리셋 semantics를 그대로 재사용).
     if (character.final_exam_attempts < 2) {
       res.status(400).json({ error: '최종 시험에 두 번 불합격한 뒤에만 다시 키울 수 있어요.' })
       return
@@ -2249,8 +2256,7 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
 
     const updated = await sql<CharacterRow>`
       UPDATE characters
-      SET level = 1, exp = 0, focus_percent = 90, mission_unlocked_tier = NULL,
-          final_exam_attempts = 0, final_exam_passed = false, active_final_exam_token = NULL, reset_at = NOW()
+      SET final_exam_attempts = 0, final_exam_passed = false, active_final_exam_token = NULL, reset_at = NOW()
       WHERE id = ${character.id} AND user_id = ${userId}
       RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, active_final_exam_token, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     `
@@ -2258,7 +2264,7 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
 
     res.status(200).json({
       character: row ? toCharacterJson(row) : null,
-      message: '처음부터 다시 시작해요! 새로운 마음으로 다시 키워볼까요?',
+      message: '이 연령대 학습을 다시 시작해요! 새로운 마음으로 다시 가르쳐 볼까요?',
     })
   } catch (err) {
     console.error('[api/character] unexpected error on reset-character-progress', err)

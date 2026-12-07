@@ -1205,16 +1205,16 @@ async function run() {
     t.assert(levelOnlySave.body.evolved === false, '레벨과 미션이 둘 다 채워져도 종합 최종 시험에 합격하기 전까지는 진화하지 않는다(레벨업만으로 자동 진화 금지)')
     t.assert(kateNuri.mission_unlocked_tier === 'teen', '시험 전까지는 teen에 그대로 고정된다')
 
-    // 6-1) 지시서(PR 2, 종합 최종 시험 100점제): teen부터는 미션
-    // 총량(17개)과 시험 문제 수가 더 이상 같지 않다 —
-    // FINAL_EXAM_QUESTION_COUNT_BY_TIER.teen=12문제로 고정된 수만큼만
-    // 저장한 학습 기록 중 1:1로 복습하고, 그 시험에 합격하면 그제서야
-    // junior_20s로 진화한다.
-    geminiBehavior = { kind: 'json', result: buildFinalExamMock(12, 5) }
+    // 6-1) 지시서(종합 최종 시험 확대 및 명장 AI 희소성 강화): teen부터는
+    // 미션 총량(48개)과 시험 문제 수가 더 이상 같지 않다 —
+    // FINAL_EXAM_QUESTION_COUNT_BY_TIER.teen=17문제로 고정된 수만큼만
+    // 저장한 학습 기록 중 1:1로 복습하고, 그 시험에 합격(90점 이상)하면
+    // 그제서야 junior_20s로 진화한다.
+    geminiBehavior = { kind: 'json', result: buildFinalExamMock(17, 5) }
     const teenExamRes = mockRes()
     await characterHandler(kateReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), teenExamRes)
     t.assert(teenExamRes.statusCode === 200, 'teen도 48미션을 모두 채우면 종합 최종 시험을 받을 수 있다')
-    t.assert(teenExamRes.body.questions.length === 12, 'teen 시험 문제는 사양표 고정값인 12문제다(미션 총량 48개와는 별개)')
+    t.assert(teenExamRes.body.questions.length === 17, 'teen 시험 문제는 사양표 고정값인 17문제다(미션 총량 48개와는 별개)')
     const teenExamSubmit = mockRes()
     await characterHandler(
       kateReq({
@@ -1224,7 +1224,7 @@ async function run() {
       }),
       teenExamSubmit,
     )
-    t.assert(teenExamSubmit.body.passed === true, '10문제 모두 정답(0번 보기)을 고르면 합격한다')
+    t.assert(teenExamSubmit.body.passed === true, '17문제 모두 정답(0번 보기)을 고르면 합격한다')
     t.assert(teenExamSubmit.body.evolved === false, '합격 직후에는(성장 확인 전까지) 아직 진화하지 않는다')
     t.assert(teenExamSubmit.body.requiresConfirmation === true, 'teen→junior_20s도 성장 확인이 필요하다')
     t.assert(kateNuri.mission_unlocked_tier === 'teen', '성장을 확인하기 전까지는 teen에 그대로 머문다')
@@ -1567,13 +1567,15 @@ async function run() {
     await teachOnceNora(8, 'knowhow')
 
     // 2) 8문제를 모두 채우면 정확히 8문제짜리 시험을 받고, 합격 기준은
-    // 100점(전부 정답)이며 1차 시도로 기록된다.
+    // 90점(실제 정답률 90% 이상 — 8문제 중에서는 반올림 오차 없이도
+    // 8문제 모두 정답이어야만 90%(=7/8=87.5%는 미달)를 넘긴다)이며
+    // 1차 시도로 기록된다.
     geminiBehavior = { kind: 'json', result: buildFinalExamMock(8, 3) }
     const examRes1 = mockRes()
     await characterHandler(noraReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), examRes1)
     t.assert(examRes1.statusCode === 200, '8문제를 모두 채우면 종합 최종 시험을 받을 수 있다')
     t.assert(examRes1.body.questions.length === 8, '시험 문제는 정확히 8문제다(저장한 학습 기록을 1:1로 복습)')
-    t.assert(examRes1.body.passScore === 100, '합격 기준은 100점(전부 정답)이다')
+    t.assert(examRes1.body.passScore === 90, '합격 기준은 90점(실제 정답률 90% 이상)이다')
     t.assert(examRes1.body.attemptNumber === 1, '첫 시험은 1차 시도다')
 
     // 2-1) 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 8문제
@@ -1611,7 +1613,7 @@ async function run() {
       noraReq({ method: 'POST', query: { action: 'final-exam-submit' }, body: { companionType: 'nuri', examToken: examRes1.body.examToken, answers: answersOneWrong } }),
       submit1,
     )
-    t.assert(submit1.body.passed === false, '1문제라도 틀리면 불합격이다(부분 점수 없음)')
+    t.assert(submit1.body.passed === false, '8문제 중 1문제라도 틀리면(87.5%<90%) 불합격이다')
     t.assert(submit1.body.blocked === false, '1차 불합격은 아직 차단되지 않는다')
     t.assert(submit1.body.attemptNumber === 1, '1차 시도로 기록된다')
     t.assert(typeof submit1.body.retakeExamToken === 'string' && submit1.body.retakeExamToken.length > 0, '1차 불합격은 틀린 문제만 담은 재시험 토큰을 받는다')
@@ -1621,12 +1623,13 @@ async function run() {
       '재시험 화면이 다시 그릴 수 있도록 틀린 문제에 id/choices도 함께 내려온다',
     )
     t.assert(noraNuri.final_exam_attempts === 1, 'DB에도 1차 시도로 기록된다')
-    // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 재시험도
-    // 같은 공식(문제당 11.25초)으로 제한 시간이 새로 정해진다 — 오답
-    // 1문제뿐이므로 약 12초(11.25초 올림)가 마감 시각까지 남아야 한다.
+    // 지시서(종합 최종 시험 확대 및 명장 AI 희소성 강화 — 4번): 재시험도
+    // 같은 공식(문제당 11.25초)으로 제한 시간이 새로 정해지지만, 오답
+    // 1문제뿐이라 비례 계산 값(약 12초)이 최소 제한 시간(30초)보다
+    // 짧으므로 30초로 올려 보장된다.
     t.assert(typeof submit1.body.retakeExamDeadlineAt === 'number', '재시험에도 절대 마감 시각(retakeExamDeadlineAt)이 내려온다')
     const retakeRemainingMs = submit1.body.retakeExamDeadlineAt - Date.now()
-    t.assert(retakeRemainingMs > 10_000 && retakeRemainingMs <= 13_000, '오답 1문제짜리 재시험의 제한 시간은 약 12초(11.25초 올림)다')
+    t.assert(retakeRemainingMs > 28_000 && retakeRemainingMs <= 31_000, '오답 1문제짜리 재시험도 최소 제한 시간(30초)이 보장된다')
 
     // 3-1) 아직 1차 불합격뿐이므로(2회 미만) '처음부터 다시 키우기'는
     // 아직 선택할 수 없다.
@@ -2381,12 +2384,12 @@ async function run() {
 
     // junior_20s 단계의 객관식 선택지 개수는 7개다(OBJECTIVE_QUIZ_CHOICE_COUNT_BY_TIER
     // .junior_20s=7) — 종합 최종 시험도 이 개수와 정확히 맞아야 Gemini
-    // 응답 검증을 통과한다. 지시서(누리AI 성장 시스템 고도화 11번):
-    // 시험 문제 수는 미션 총량(60개)이 아니라 사양표 고정값
-    // (FINAL_EXAM_QUESTION_COUNT_BY_TIER.junior_20s=14)이다.
+    // 응답 검증을 통과한다. 지시서(종합 최종 시험 확대 및 명장 AI
+    // 희소성 강화): 시험 문제 수는 미션 총량(60개)이 아니라 사양표
+    // 고정값(FINAL_EXAM_QUESTION_COUNT_BY_TIER.junior_20s=30)이다.
     geminiBehavior = {
       kind: 'json',
-      result: Array.from({ length: 14 }, (_, i) => ({
+      result: Array.from({ length: 30 }, (_, i) => ({
         text: `복습 문제 ${i + 1}`,
         choices: Array.from({ length: 7 }, (_, c) => `보기 ${i}-${c}`),
         correctIndex: 0,
@@ -2396,7 +2399,7 @@ async function run() {
     const rohanExam = mockRes()
     await characterHandler(rohanReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), rohanExam)
     t.assert(rohanExam.statusCode === 200, '레벨이 부족해도(level=11 < 20) 미션을 다 채웠으면 종합 최종 시험을 받을 수 있다')
-    t.assert(rohanExam.body.questions.length === 14, 'junior_20s 시험 문제는 사양표 고정값인 14문제다(미션 총량 60개와는 별개)')
+    t.assert(rohanExam.body.questions.length === 30, 'junior_20s 시험 문제는 사양표 고정값인 30문제다(미션 총량 60개와는 별개)')
 
     const rohanExamSubmit = mockRes()
     await characterHandler(
@@ -2418,6 +2421,104 @@ async function run() {
     )
     t.assert(rohanNuri.mission_unlocked_tier === 'career_30s', 'DB에도 career_30s로 기록된다')
     t.assert(rohanNuri.level === 11, '성장해도 레벨은 임의로 바뀌거나 초기화되지 않는다(레벨/XP 보호)')
+  }
+
+  // 지시서(종합 최종 시험 확대 및 명장 AI 희소성 강화 — 3번/9번 "90점
+  // 합격 경계값, 오답 재시험, 재시험 불합격... 테스트를 추가한다"):
+  // junior_20s(30문제)로 정확한 90% 경계값을 검증한다 — 27/30=90.0%는
+  // 합격, 26/30=86.67%는 불합격이어야 한다(Math.round로 86.67%를
+  // 87점으로 반올림해도 90점 미만이므로 반올림에 따른 부당 합격은
+  // 일어나지 않는다). 1차 불합격 후 틀린 4문제만 재시험하고, 재시험도
+  // 90% 미만이면(틀린 문제 4개 중 1개라도 다시 틀리면 3/4=75%<90%)
+  // 해당 연령(junior_20s) 다시 키우기(소프트 리셋)로 이어진다.
+  {
+    mock.seedUser(26, { email: 'sora@test.com' })
+    const soraCookie = cookieHeaderFor(auth, 26, 0, 'sora@test.com')
+    const soraReq = (overrides = {}) => ({ headers: { cookie: soraCookie }, query: {}, ...overrides })
+    await characterHandler(soraReq({ method: 'POST', body: { companionType: 'nuri' } }), mockRes())
+    await characterHandler(soraReq({ method: 'PATCH', body: { companionType: 'nuri', profession: 'accountant' } }), mockRes())
+    const soraNuri = mock.state.characters.find((c) => c.user_id === 26 && c.companion_type === 'nuri')
+    soraNuri.level = 30
+    soraNuri.mission_unlocked_tier = 'junior_20s'
+
+    const soraNow = new Date().toISOString()
+    const seedSoraEntries = (type, count) => {
+      for (let i = 0; i < count; i++) {
+        mock.state.knowledgeEntries.push({
+          id: mock.state.nextKnowledgeEntryId++,
+          user_id: 26,
+          character_id: soraNuri.id,
+          profession: 'accountant',
+          custom_profession_label: null,
+          title: `${type} ${i + 1}`,
+          original_content: '내용',
+          final_content: '내용',
+          verification_status: 'appropriate',
+          verification_explanation: 'ok',
+          client_request_id: `seed-sora-${type}-${i}`,
+          source: 'user_taught',
+          mission_type: type,
+          age_tier_at_save: 'junior_20s',
+          knowledge_category: null,
+          created_at: soraNow,
+        })
+      }
+    }
+    seedSoraEntries('objective', 5)
+    seedSoraEntries('subjective', 5)
+    seedSoraEntries('knowhow', 50)
+
+    geminiBehavior = {
+      kind: 'json',
+      result: Array.from({ length: 30 }, (_, i) => ({
+        text: `복습 문제 ${i + 1}`,
+        choices: Array.from({ length: 7 }, (_, c) => `보기 ${i}-${c}`),
+        correctIndex: 0,
+        explanation: '해설',
+      })),
+    }
+    const soraExam1 = mockRes()
+    await characterHandler(soraReq({ method: 'GET', query: { action: 'final-exam', companionType: 'nuri' } }), soraExam1)
+    t.assert(soraExam1.body.questions.length === 30, 'junior_20s 시험은 30문제다')
+    t.assert(soraExam1.body.passScore === 90, '합격 기준은 90점이다')
+
+    // 26문제만 정답(0번), 4문제는 오답(1번) → 26/30=86.67% → Math.round로도
+    // 87점이라 90점 미만, 불합격이어야 한다(부당 합격 없음).
+    const almostAnswers = soraExam1.body.questions.map((_, i) => (i < 26 ? 0 : 1))
+    const soraSubmit1 = mockRes()
+    await characterHandler(
+      soraReq({ method: 'POST', query: { action: 'final-exam-submit' }, body: { companionType: 'nuri', examToken: soraExam1.body.examToken, answers: almostAnswers } }),
+      soraSubmit1,
+    )
+    t.assert(soraSubmit1.body.score === 87, '26/30 정답은 환산 점수 87점(Math.round)으로 표시된다')
+    t.assert(soraSubmit1.body.passed === false, '87점(반올림 표시)이라도 실제 정답률(86.67%)이 90% 미만이면 불합격이다 — 반올림에 의한 부당 합격 금지')
+    t.assert(soraSubmit1.body.wrongQuestions.length === 4, '틀린 4문제만 재시험 대상이다')
+    t.assert(soraNuri.final_exam_attempts === 1, '1차 불합격으로 기록된다')
+
+    // 재시험(4문제) 중 1문제만 다시 틀리면(3/4=75%) 90% 미만이라 또
+    // 불합격이고, 2차 불합격이므로 차단(blocked)되어 해당 연령
+    // 다시 키우기로 이어진다.
+    const retakeAlmostAnswers = soraSubmit1.body.wrongQuestions.map((_, i) => (i === 0 ? 1 : 0))
+    const soraRetakeSubmit = mockRes()
+    await characterHandler(
+      soraReq({ method: 'POST', query: { action: 'final-exam-submit' }, body: { companionType: 'nuri', examToken: soraSubmit1.body.retakeExamToken, answers: retakeAlmostAnswers } }),
+      soraRetakeSubmit,
+    )
+    t.assert(soraRetakeSubmit.body.passed === false, '재시험 4문제 중 1문제를 틀리면(75%<90%) 재시험도 불합격이다')
+    t.assert(soraRetakeSubmit.body.blocked === true, '2차 불합격이므로 차단되어 더 이상 재시험을 볼 수 없다')
+    t.assert(soraNuri.final_exam_attempts === 2, '2차 시도로 기록된다')
+
+    const soraReset = mockRes()
+    await characterHandler(soraReq({ method: 'POST', query: { action: 'reset-character-progress' }, body: { companionType: 'nuri' } }), soraReset)
+    t.assert(soraReset.statusCode === 200, '재시험 2차 불합격 후에는 해당 연령 다시 키우기(소프트 리셋)를 선택할 수 있다')
+    t.assert(soraReset.body.character.final_exam_attempts === 0, '소프트 리셋 후 시험 시도 횟수가 0으로 초기화된다')
+    t.assert(soraReset.body.character.age_tier === 'junior_20s', '소프트 리셋 후에도 연령대는 junior_20s 그대로다(완전 초기화 금지 — 이전 연령 성장 기록 보호)')
+    const soraMissionsAfterReset = mockRes()
+    await characterHandler(soraReq({ method: 'GET', query: { action: 'missions', companionType: 'nuri' } }), soraMissionsAfterReset)
+    t.assert(
+      soraMissionsAfterReset.body.missionProgress.ageTier === 'junior_20s' && soraMissionsAfterReset.body.missionProgress.confirmedTotal === 0,
+      '소프트 리셋은 해당 연령(junior_20s)의 학습 진행도만 0으로 되돌린다 — 다른 연령·계정·포인트·아이템은 보호된다',
+    )
   }
 
   return t.summary()

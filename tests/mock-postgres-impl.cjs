@@ -431,23 +431,20 @@ function sql(strings, ...values) {
     return Promise.resolve({ rows: [] })
   }
 
-  // --- 지시서(8세 학습 총 8문제 제한 및 10대 강제 레벨업 로직 수정):
-  // handleResetCharacterProgress's full soft-reset UPDATE...RETURNING —
-  // checked FIRST among every 'UPDATE characters' matcher (before exp/
+  // --- 지시서(종합 최종 시험 확대 및 명장 AI 희소성 강화 — 3번):
+  // handleResetCharacterProgress's tier-scoped soft-reset UPDATE...RETURNING
+  // — checked FIRST among every 'UPDATE characters' matcher (before exp/
   // level/mission_unlocked_tier/focus_percent below), because its SET
-  // clause literally starts with "SET level = 1, exp = 0, ..." and so
-  // contains "SET level =" as a substring — checking the narrower
-  // exp/level matchers first would wrongly intercept this statement and
-  // destructure `values` with the wrong shape (this statement binds only
-  // [characterId, userId]; every literal value is inline, not bound). ---
-  if (has(text, 'UPDATE characters', 'reset_at = NOW()')) {
+  // clause contains "final_exam_attempts = 0" together with
+  // "reset_at = NOW()" in a combination unique to this statement — this
+  // statement binds only [characterId, userId]; every literal value is
+  // inline, not bound. level/exp/mission_unlocked_tier/focus_percent are
+  // deliberately NOT touched here(이전 연령의 합격·성장 기록 보호 — 해당
+  // 연령만 다시 키운다, 완전 초기화 아님). ---
+  if (has(text, 'UPDATE characters', 'final_exam_attempts = 0, final_exam_passed = false, active_final_exam_token = NULL, reset_at = NOW()')) {
     const [characterId, userId] = values
     const row = state.characters.find((c) => c.id === characterId && c.user_id === userId)
     if (!row) return Promise.resolve({ rows: [] })
-    row.level = 1
-    row.exp = 0
-    row.focus_percent = 90
-    row.mission_unlocked_tier = null
     row.final_exam_attempts = 0
     row.final_exam_passed = false
     row.active_final_exam_token = null
