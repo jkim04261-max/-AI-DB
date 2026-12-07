@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useAuth } from './AuthContext'
 import type { ProfessionId } from '../data/characterProfessions'
 import type { BuildingType } from '../data/buildingTypes'
-import type { AgeTier } from '../data/characterAge'
+import { FINAL_EXAM_PASS_SCORE, type AgeTier } from '../data/characterAge'
 import type { MissionType, MissionProgress } from '../data/characterMissions'
 import type { KnowledgeCategory } from '../data/knowledgeCategories'
 
@@ -1001,7 +1001,7 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
       examToken: data.examToken,
       examDeadlineAt: data.examDeadlineAt,
       attemptNumber: data.attemptNumber ?? 1,
-      passScore: data.passScore ?? 100,
+      passScore: data.passScore ?? FINAL_EXAM_PASS_SCORE,
     }
   }, [])
 

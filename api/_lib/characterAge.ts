@@ -272,33 +272,39 @@ export function isFinalExamPassBlockedForTier(tier: AgeTier): boolean {
 // 복습할지는 handleGetFinalExam이 실제 저장 개수로 직접 정하므로 이
 // 함수는 더 이상 쓰지 않는다(삭제).
 //
-// 100점 만점 점수는 화면 표시용으로 남겨두되(scoreFinalExam), 합격
-// 기준은 더 이상 "80점 이상"이 아니라 "전부 정답"이다 — 재시험은
-// 전체를 다시 보는 게 아니라 틀린 문제만 다시 보는 구조(아래 참고)라,
-// 부분 점수를 허용하면 "틀린 문제만 재시험"이라는 요구 자체가 의미가
-// 없어진다. FINAL_EXAM_PASS_SCORE=100으로 두어, scoreFinalExam의 환산
-// 점수와 비교하는 기존 호출부(handleSubmitFinalExam)가 그대로
-// "score >= FINAL_EXAM_PASS_SCORE"만으로 "전부 정답"과 동치가 되게 한다
-// (정답 1개라도 빠지면 환산 점수가 100에 못 미친다).
-export const FINAL_EXAM_PASS_SCORE = 100
+// 지시서(종합 최종 시험 확대 및 명장 AI 희소성 강화 — 3번 "합격 및
+// 재시험 기준 변경"): 합격 기준을 "전부 정답"에서 "실제 정답률 90%
+// 이상"으로 낮췄다 — 문제 수가 최대 60문제까지 늘어나면서 "전부
+// 정답"을 요구하면 명장 AI 육성이 지나치게 가혹해진다. 화면 표시용
+// 환산 점수(scoreFinalExam)는 그대로 Math.round를 쓰지만, 합격 여부는
+// 반올림한 표시 점수와 비교하지 않는다(사용자 지시: "반올림에 따른
+// 부당한 합격은 금지" — 예: 89.5% 정답률을 Math.round로 90점으로
+// 올려버리면 89.5%짜리 사용자가 부당하게 합격한다). isFinalExamPassing이
+// 정수 비교(correctCount*100 >= FINAL_EXAM_PASS_SCORE*totalCount)로
+// 반올림을 거치지 않고 "진짜 90% 이상"만 통과시킨다.
+export const FINAL_EXAM_PASS_SCORE = 90
 export function scoreFinalExam(correctCount: number, totalCount: number): number {
   if (totalCount <= 0) return 0
   return Math.round((correctCount / totalCount) * 100)
 }
+export function isFinalExamPassing(correctCount: number, totalCount: number): boolean {
+  if (totalCount <= 0) return false
+  return correctCount * 100 >= FINAL_EXAM_PASS_SCORE * totalCount
+}
 
-// 지시서(누리AI 성장 시스템 고도화 11번 "연령별 문제 수와 제한 시간"):
-// 연령대별 시험 문제 수 — 미션 총량과는 별개의 고정 값이다(예: teen은
-// 미션 48개를 채워야 시험을 볼 수 있지만, 시험 자체는 12문제).
-// 10대12+20대14+30대16+40대20+50대22+60대24 = 108문제. toddler(8세)는
-// "기존 8세 정상 작동 콘텐츠는 보존" 지시에 따라 기존 8문제(미션
-// 총량과 동일한 1:1 복습) 그대로 둔다 — api/character.ts의
+// 지시서(종합 최종 시험 확대 및 명장 AI 희소성 강화 — 2번 "연령별 필수
+// 미션 및 종합 최종 시험 변경", 사용자 승인으로 최종 확정): 연령대별
+// 시험 문제 수 — 미션 총량과는 별개의 고정 값이다. 10대17+20대30+
+// 30대40+40대50+50대50+60대60 = 247문제(필수 미션 428개 + 247 = 675개).
+// toddler(8세)는 "기존 8세 정상 작동 콘텐츠는 보존" 지시에 따라 기존
+// 8문제(미션 총량과 동일한 1:1 복습) 그대로 둔다 — api/character.ts의
 // handleGetFinalExam이 toddler만 예외로 이 표 대신 미션 총량을 쓴다.
 export const FINAL_EXAM_QUESTION_COUNT_BY_TIER: Record<AgeTier, number> = {
   toddler: 8,
-  teen: 12,
-  junior_20s: 14,
-  career_30s: 16,
-  veteran_40s: 20,
-  master_50s: 22,
-  master_60s: 24,
+  teen: 17,
+  junior_20s: 30,
+  career_30s: 40,
+  veteran_40s: 50,
+  master_50s: 50,
+  master_60s: 60,
 }

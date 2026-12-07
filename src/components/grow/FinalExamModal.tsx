@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useGrowth, type CompanionType, type FinalExamQuestion } from '../../context/GrowthContext'
 import type { MissionProgress } from '../../data/characterMissions'
-import type { AgeTier } from '../../data/characterAge'
+import { FINAL_EXAM_PASS_SCORE, type AgeTier } from '../../data/characterAge'
 import BottomSheet from './BottomSheet'
 import EvolutionConfirmCard from './EvolutionConfirmCard'
 
@@ -10,12 +10,13 @@ const COMPANION_LABEL: Record<CompanionType, string> = { nuri: '누리', duri: '
 // 지시서(8세 학습 총 8문제 제한 및 10대 강제 레벨업 로직 수정): 8~9세
 // 8문제(직접입력3+객관식2+카드맞추기1+순서맞추기1+분류하기1)를 모두
 // 마치면 뜨는
-// "종합 최종 시험" 전용 모달. 합격 기준은 "전부 정답"(부분 점수 없음)
-// 이고, 1차 불합격은 틀린 문제만 다시 묻는 재시험으로 이어진다 — 이
-// 재시험은 서버가 submitFinalExam 실패 응답에 실어 보낸
+// "종합 최종 시험" 전용 모달. 지시서(종합 최종 시험 확대 및 명장 AI
+// 희소성 강화 — 3번): 합격 기준은 "실제 정답률 90% 이상"(부분 점수
+// 허용)이고, 1차 불합격은 틀린 문제만 다시 묻는 재시험으로 이어진다 —
+// 이 재시험은 서버가 submitFinalExam 실패 응답에 실어 보낸
 // retakeExamToken/wrongQuestions를 그대로 다시 questions/examToken
 // 자리에 채워서 같은 "문제 받기 → 답 고르기 → 제출" 화면을 재사용한다
-// (별도 GET 호출 없음). 2차 불합격이면 처음부터 다시 키우기/패스권
+// (별도 GET 호출 없음). 2차 불합격이면 해당 연령 다시 키우기/패스권
 // 구매 선택지를 보여준다.
 //
 // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 제한 시간은
@@ -75,7 +76,7 @@ export default function FinalExamModal({
   const [questions, setQuestions] = useState<FinalExamQuestion[] | null>(null)
   const [examToken, setExamToken] = useState<string | null>(null)
   const [answers, setAnswers] = useState<(number | null)[]>([])
-  const [passScore, setPassScore] = useState(100)
+  const [passScore, setPassScore] = useState(FINAL_EXAM_PASS_SCORE)
   // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 서버가 내려준
   // 절대 마감 시각 — 이 값 자체는 새 시험을 받을 때만 바뀐다(재진입·
   // 새로고침으로는 서버가 같은 값을 다시 돌려주므로 안 바뀐다).
@@ -255,7 +256,7 @@ export default function FinalExamModal({
         <div className="flex flex-col gap-4" data-testid="final-exam-step">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-400/25 bg-cyan-400/5 p-3">
             <p className="text-sm font-semibold text-cyan-200/80">
-              {questions.length}문제를 모두 맞혀야 합격이에요({passScore}점 만점).
+              {questions.length}문제 중 {passScore}점 이상 맞혀야 합격이에요(100점 만점).
             </p>
             <p
               data-testid="final-exam-timer"
@@ -368,7 +369,7 @@ export default function FinalExamModal({
               disabled={resetting}
               className="flex-1 rounded-xl border-2 border-slate-500/60 bg-slate-800/60 px-4 py-3 text-sm font-bold text-slate-100 hover:bg-slate-700/60 disabled:opacity-50"
             >
-              {resetting ? '초기화하는 중...' : '🔄 처음부터 다시 키우기'}
+              {resetting ? '초기화하는 중...' : '🔄 이 연령대 다시 키우기'}
             </button>
             <button
               type="button"
