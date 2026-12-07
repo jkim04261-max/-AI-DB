@@ -52,7 +52,7 @@ export const MARKET_CATEGORY_LABEL: Record<MarketCategoryId, string> = {
 export type MarketItemEffect =
   | { type: 'ai_recommend_bonus'; amount: number }
   | { type: 'knowledge_validation_bonus'; amount: number }
-  | { type: 'final_exam_pass'; ageTier: 'toddler' | 'teen' | 'junior_20s' | 'career_30s' | 'veteran_40s' | 'master_50s' }
+  | { type: 'final_exam_pass'; ageTier: 'toddler' | 'teen' | 'junior_20s' | 'career_30s' | 'veteran_40s' | 'master_50s' | 'master_60s' }
 
 export interface MarketItem {
   id: string

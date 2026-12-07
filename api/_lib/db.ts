@@ -290,6 +290,16 @@ export function ensureCharacterTables() {
         ALTER TABLE characters ADD COLUMN IF NOT EXISTS mission_unlocked_tier TEXT
           CHECK (mission_unlocked_tier IN ('toddler', 'teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s'))
       `
+      // 지시서(50대/60대 독립 티어 분리): 이미 배포된 DB는 바로 위
+      // ADD COLUMN IF NOT EXISTS가 아무 일도 하지 않아서(컬럼이 이미
+      // 있으므로) 예전의 6단계짜리 CHECK가 그대로 남아있다 — 그 제약을
+      // 지우고 master_60s를 더한 7단계짜리로 다시 건다. 콜드스타트마다
+      // 실행돼도 몇 번이든 같은 결과인 멱등 연산이라 안전하다.
+      await sql`ALTER TABLE characters DROP CONSTRAINT IF EXISTS characters_mission_unlocked_tier_check`
+      await sql`
+        ALTER TABLE characters ADD CONSTRAINT characters_mission_unlocked_tier_check
+          CHECK (mission_unlocked_tier IN ('toddler', 'teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s', 'master_60s'))
+      `
 
       // 지시서(8~9세 문제 유형 변경 및 종합 최종 시험/패스권 시스템):
       // toddler(8~9살)는 이제 6미션(직접입력3+객관식2+카드맞추기1)을
@@ -536,6 +546,14 @@ export function ensureKnowledgeTable() {
         ALTER TABLE character_knowledge_entries ADD COLUMN IF NOT EXISTS age_tier_at_save TEXT
           CHECK (age_tier_at_save IN ('toddler', 'teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s'))
       `
+      // 지시서(50대/60대 독립 티어 분리): mission_unlocked_tier와 같은
+      // 이유로 age_tier_at_save의 CHECK도 drop 후 master_60s를 더해
+      // 다시 건다.
+      await sql`ALTER TABLE character_knowledge_entries DROP CONSTRAINT IF EXISTS character_knowledge_entries_age_tier_at_save_check`
+      await sql`
+        ALTER TABLE character_knowledge_entries ADD CONSTRAINT character_knowledge_entries_age_tier_at_save_check
+          CHECK (age_tier_at_save IN ('toddler', 'teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s', 'master_60s'))
+      `
     })().catch((err) => {
       knowledgeTableReady = null
       throw err
@@ -735,12 +753,12 @@ export type KnowledgeCategory =
   | 'skilled_technique' | 'problem_solving_case' | 'job_tip' | 'failure_lesson'
   | 'training_experience' | 'life_experience'
 
-// PR #63: characters.mission_unlocked_tier / character_knowledge_entries
-// .age_tier_at_save가 쓰는 6단계 연령대 — api/_lib/characterAge.ts의
-// AgeTier와 반드시 같은 값이어야 한다(그 파일을 import하지 않는 이유는
-// ProfessionId와 같은 이 파일의 기존 "행 타입은 여기서 직접 리터럴로
-// 적는다" 관례를 따른 것).
-type AgeTierValue = 'toddler' | 'teen' | 'junior_20s' | 'career_30s' | 'veteran_40s' | 'master_50s'
+// PR #63, 지시서(50대/60대 독립 티어 분리): characters.mission_unlocked_tier
+// / character_knowledge_entries.age_tier_at_save가 쓰는 7단계 연령대 —
+// api/_lib/characterAge.ts의 AgeTier와 반드시 같은 값이어야 한다(그
+// 파일을 import하지 않는 이유는 ProfessionId와 같은 이 파일의 기존
+// "행 타입은 여기서 직접 리터럴로 적는다" 관례를 따른 것).
+type AgeTierValue = 'toddler' | 'teen' | 'junior_20s' | 'career_30s' | 'veteran_40s' | 'master_50s' | 'master_60s'
 
 export interface CharacterRow {
   id: number

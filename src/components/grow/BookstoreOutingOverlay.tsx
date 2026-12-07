@@ -26,14 +26,12 @@ export default function BookstoreOutingOverlay({
   storeName,
   onLeaveReview,
   ageTier,
-  ageNumber,
 }: {
   stage: BookstoreOutingStage
   companionType: CompanionType
   storeName: string
   onLeaveReview: () => void
   ageTier?: AgeTier
-  ageNumber?: number
 }) {
   const name = COMPANION_LABEL[companionType]
 
@@ -81,7 +79,7 @@ export default function BookstoreOutingOverlay({
         style={stage === 'walking-back' ? { transform: 'scaleX(-1)' } : undefined}
       >
         <img
-          src={walkingPortraitSrc(companionType, ageTier ?? 'junior_20s', ageNumber)}
+          src={walkingPortraitSrc(companionType, ageTier ?? 'junior_20s')}
           alt=""
           aria-hidden
           className="h-24 w-auto object-contain"

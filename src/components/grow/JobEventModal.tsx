@@ -26,17 +26,15 @@ const JOB_EVENT_QUESTION_COUNT = 3
 export default function JobEventModal({
   companionType,
   ageTier,
-  ageNumber,
   onComplete,
 }: {
   companionType: CompanionType
   ageTier: AgeTier
-  ageNumber?: number
   onComplete: (success: boolean) => void
 }) {
   const { src: walkingSrc, onError: handleWalkingPortraitError } = useImageFallback(
-    walkingPortraitSrc(companionType, ageTier, ageNumber),
-    fullBodyPortraitSrc(companionType, ageTier, ageNumber),
+    walkingPortraitSrc(companionType, ageTier),
+    fullBodyPortraitSrc(companionType, ageTier),
   )
 
   const [phase, setPhase] = useState<'walking' | 'arrived' | 'result'>('walking')
