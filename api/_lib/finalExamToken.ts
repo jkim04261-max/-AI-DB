@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { type AgeTier, FINAL_EXAM_QUESTION_COUNT_BY_TIER } from './characterAge'
 
 // 지시서(8~9세 문제 유형 변경 및 종합 최종 시험/패스권 시스템) — 종합
 // 최종 시험 전용 서명 토큰. api/_lib/objectiveQuizToken.ts와 완전히
@@ -13,16 +14,37 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 // 아래 signFinalExamToken 참고.
 const SUBMIT_GRACE_MS = 20 * 1000
 
-// 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): "8문제 기준
-// 90초(1분 30초)"를 문제당 시간으로 환산하면 90/8=11.25초다. 연령별
-// 문제 수(questionCount)에 이 단가를 곱해 비례 적용하고, 초 단위로
-// 올림한다 — 예: teen 5문제→57초(56.25 올림), junior_20s 10문제→
-// 113초(112.5 올림). 재시험(오답만 다시 묻는 더 적은 문제 수)도 같은
-// 공식을 그대로 쓴다.
-const SECONDS_PER_QUESTION = 90 / 8
+// 지시서(누리AI 성장 시스템 고도화 — 11번 "연령별 문제 수와 제한
+// 시간"): 연령대별 "풀세트 시험"의 고정 제한 시간(초) — 사양표 그대로
+// (8~9세 90초, 10대 135초, 20대 165초, 30대 180초, 40대 240초, 50대
+// 270초, 60대 300초). 문제당 초가 일정한 비율이 아니라(연령이 높을수록
+// 한 문제에 조금씩 더 많은 시간이 배정된다 — 예: 10대 135/12=11.25초/
+// 문제, 60대 300/24=12.5초/문제) 연령대별 값을 그대로 못박는다.
+const FINAL_EXAM_DURATION_SECONDS_BY_TIER: Record<AgeTier, number> = {
+  toddler: 90,
+  teen: 135,
+  junior_20s: 165,
+  career_30s: 180,
+  veteran_40s: 240,
+  master_50s: 270,
+  master_60s: 300,
+}
 
-export function finalExamDurationSeconds(questionCount: number): number {
-  return Math.ceil(questionCount * SECONDS_PER_QUESTION)
+export function finalExamDurationSecondsForTier(tier: AgeTier): number {
+  return FINAL_EXAM_DURATION_SECONDS_BY_TIER[tier]
+}
+
+// 지시서("재시험 제한 시간은 재시험 문항 수에 비례하여 적용"): 재시험은
+// 오답 문제만 다시 묻는, 원래 시험보다 적은 문제 수다 — 이 티어의
+// 풀세트 시험이 쓰는 "문제당 초"(고정 제한 시간 ÷ 그 티어의 정식
+// 문제 수)를 그대로 재사용해 올림한다. toddler는 예외적으로 미션
+// 총량만큼 1:1 복습하므로(characterAge.ts의 "기존 8세 콘텐츠 보존"
+// 참고) FINAL_EXAM_QUESTION_COUNT_BY_TIER가 아니라 fullQuestionCount를
+// 그대로 받아 단가를 구한다.
+export function finalExamRetakeDurationSeconds(tier: AgeTier, fullQuestionCount: number, retakeQuestionCount: number): number {
+  const fullDuration = FINAL_EXAM_DURATION_SECONDS_BY_TIER[tier]
+  const perQuestionSeconds = fullDuration / Math.max(1, fullQuestionCount || FINAL_EXAM_QUESTION_COUNT_BY_TIER[tier])
+  return Math.ceil(retakeQuestionCount * perQuestionSeconds)
 }
 
 export interface FinalExamTokenQuestion {

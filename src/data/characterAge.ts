@@ -189,15 +189,16 @@ export function ageBlockedMessage(requiredLabel: string): string {
 // 때만 쓴다. 두 사본은 반드시 같은 값이어야 한다.
 export const FINAL_EXAM_PASS_SCORE = 100
 
-// 지시서(PR 2): 연령대별 시험 문제 수 — 미션 총량과는 별개의 고정 값.
-// 백엔드 api/_lib/characterAge.ts의 같은 이름의 표와 반드시 같은 값이어야
-// 한다.
+// 지시서(누리AI 성장 시스템 고도화 11번): 연령대별 시험 문제 수 —
+// 미션 총량과는 별개의 고정 값. 백엔드 api/_lib/characterAge.ts의
+// 같은 이름의 표와 반드시 같은 값이어야 한다. toddler(8세)는 "기존
+// 8세 콘텐츠 보존" 지시로 기존 8문제 그대로 둔다.
 export const FINAL_EXAM_QUESTION_COUNT_BY_TIER: Record<AgeTier, number> = {
-  toddler: 3,
-  teen: 5,
-  junior_20s: 10,
-  career_30s: 15,
+  toddler: 8,
+  teen: 12,
+  junior_20s: 14,
+  career_30s: 16,
   veteran_40s: 20,
-  master_50s: 25,
-  master_60s: 30,
+  master_50s: 22,
+  master_60s: 24,
 }

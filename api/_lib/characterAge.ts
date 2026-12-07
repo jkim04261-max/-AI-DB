@@ -192,29 +192,32 @@ function splitMissionsRequiredByType(total: number): Record<MissionType, number>
   return result
 }
 
-// 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안)
-// PR 1(연령별 미션 수량 확장): 선택형(objective)/AI추천(subjective)/
-// 직접작성(knowhow) 세 유형의 요구 개수를 사양표대로 대폭 늘린다 —
-// "기존 미니게임"(card_game/sequence_order/categorize)과 "깜짝
-// 미니게임"(아직 존재하지 않는 새 유형)은 PR 3 범위라, 기존에 이미
-// 요구하던 개수를 그대로 둔다(toddler/teen의 고정 순서 커리큘럼이
-// 깨지지 않도록). 8세(toddler)는 "기존 8세 정상 작동 콘텐츠는 최대한
-// 보존한다"는 지시에 따라 건드리지 않는다.
+// 지시서(누리AI 성장 시스템 고도화 및 직업별 명장 AI 육성 프로젝트,
+// PR A — 기존 시스템 조사 및 연령별 미션 수량·시험 시간 정비): 10대
+// ~60대 필수 미션 총량을 새 사양표(48/60/70/80/80/90, 합계 428)에
+// 맞춘다. 유형별 정식 배분(직접입력/객관식/카드·낱말/깜짝미니게임/
+// 내노하우 5종, PR B~D 범위)은 아직 반영하지 않았다 — 지금은 기존
+// 3유형(objective/subjective/knowhow) 구조를 그대로 두고 knowhow
+// 버킷만 늘려 "총량"만 먼저 맞춘 잠정 분배다(차이 = 새 총량 - 기존
+// 총량을 knowhow에 그대로 더함). PR B가 이 표를 직접입력/객관식/
+// 카드·낱말 3종으로, PR C/D가 깜짝미니게임/내노하우를 새 유형으로
+// 분리해 다시 채운다 — 최종 보고서에 이 잠정 상태를 투명하게 남긴다.
+// 8세(toddler)는 "기존 8세 정상 작동 콘텐츠는 최대한 보존한다"는
+// 지시에 따라 전혀 건드리지 않는다.
 //
-// 지시서(PR 2 선행 확인사항 — 50대/60대 독립 분리): 두 티어를 진짜로
-// 쪼갠 뒤로는 "60대 누적 기준"이 아니라 각 티어마다 사양표의 그
-// 티어 자신의 값(미니게임 제외)을 그대로 쓴다 — "각각 독립적인 학습
-// 진행률"이라는 지시와 정확히 일치한다.
-//   50대(master_50s): 선택형6 + AI추천7 + 직접작성65 = 78
-//   60대(master_60s): 선택형6 + AI추천8 + 직접작성80 = 94
+// 50대/60대 독립 분리 이후로는 "60대 누적 기준"이 아니라 각 티어마다
+// 자기 자신의 값을 쓴다 — "각각 독립적인 학습 진행률"이라는 지시와
+// 일치한다.
+//   50대(master_50s) 잠정 분배: 선택형6 + AI추천7 + 직접작성67 = 80
+//   60대(master_60s) 잠정 분배: 선택형6 + AI추천8 + 직접작성76 = 90
 const MISSIONS_REQUIRED_PER_TYPE_OVERRIDE: Partial<Record<AgeTier, Record<MissionType, number>>> = {
   toddler: { knowhow: 4, objective: 2, subjective: 0, card_game: 1, sequence_order: 1, categorize: 0 },
-  teen: { knowhow: 7, objective: 4, subjective: 3, card_game: 1, sequence_order: 1, categorize: 1 },
-  junior_20s: { knowhow: 20, objective: 5, subjective: 5, card_game: 0, sequence_order: 0, categorize: 0 },
-  career_30s: { knowhow: 35, objective: 5, subjective: 6, card_game: 0, sequence_order: 0, categorize: 0 },
-  veteran_40s: { knowhow: 50, objective: 6, subjective: 6, card_game: 0, sequence_order: 0, categorize: 0 },
-  master_50s: { knowhow: 65, objective: 6, subjective: 7, card_game: 0, sequence_order: 0, categorize: 0 },
-  master_60s: { knowhow: 80, objective: 6, subjective: 8, card_game: 0, sequence_order: 0, categorize: 0 },
+  teen: { knowhow: 38, objective: 4, subjective: 3, card_game: 1, sequence_order: 1, categorize: 1 },
+  junior_20s: { knowhow: 50, objective: 5, subjective: 5, card_game: 0, sequence_order: 0, categorize: 0 },
+  career_30s: { knowhow: 59, objective: 5, subjective: 6, card_game: 0, sequence_order: 0, categorize: 0 },
+  veteran_40s: { knowhow: 68, objective: 6, subjective: 6, card_game: 0, sequence_order: 0, categorize: 0 },
+  master_50s: { knowhow: 67, objective: 6, subjective: 7, card_game: 0, sequence_order: 0, categorize: 0 },
+  master_60s: { knowhow: 76, objective: 6, subjective: 8, card_game: 0, sequence_order: 0, categorize: 0 },
 }
 
 export const MISSIONS_REQUIRED_PER_TYPE_BY_TIER: Record<AgeTier, Record<MissionType, number>> = Object.fromEntries(
@@ -283,17 +286,19 @@ export function scoreFinalExam(correctCount: number, totalCount: number): number
   return Math.round((correctCount / totalCount) * 100)
 }
 
-// 지시서(누리AI 성장 시스템 강화 및 깜짝 미니게임 확대 최종 수정안)
-// PR 2(종합 최종 시험 100점제): 연령대별 시험 문제 수 — 미션 총량과는
-// 별개의 고정 값이다(예: teen은 미션 17개를 채워야 시험을 볼 수
-// 있지만, 시험 자체는 5문제). 8세3+10대5+20대10+30대15+40대20+
-// 50대25+60대30 = 108문제.
+// 지시서(누리AI 성장 시스템 고도화 11번 "연령별 문제 수와 제한 시간"):
+// 연령대별 시험 문제 수 — 미션 총량과는 별개의 고정 값이다(예: teen은
+// 미션 48개를 채워야 시험을 볼 수 있지만, 시험 자체는 12문제).
+// 10대12+20대14+30대16+40대20+50대22+60대24 = 108문제. toddler(8세)는
+// "기존 8세 정상 작동 콘텐츠는 보존" 지시에 따라 기존 8문제(미션
+// 총량과 동일한 1:1 복습) 그대로 둔다 — api/character.ts의
+// handleGetFinalExam이 toddler만 예외로 이 표 대신 미션 총량을 쓴다.
 export const FINAL_EXAM_QUESTION_COUNT_BY_TIER: Record<AgeTier, number> = {
-  toddler: 3,
-  teen: 5,
-  junior_20s: 10,
-  career_30s: 15,
+  toddler: 8,
+  teen: 12,
+  junior_20s: 14,
+  career_30s: 16,
   veteran_40s: 20,
-  master_50s: 25,
-  master_60s: 30,
+  master_50s: 22,
+  master_60s: 24,
 }

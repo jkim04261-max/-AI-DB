@@ -48,7 +48,7 @@ import {
 } from './_lib/characterGrowth'
 import { getQuestionsForProfession, getQuestionById } from './_lib/examQuestions'
 import { signObjectiveQuizToken, verifyObjectiveQuizToken } from './_lib/objectiveQuizToken'
-import { signFinalExamToken, verifyFinalExamToken, finalExamDurationSeconds } from './_lib/finalExamToken'
+import { signFinalExamToken, verifyFinalExamToken, finalExamDurationSecondsForTier, finalExamRetakeDurationSeconds } from './_lib/finalExamToken'
 import {
   meetsAgeTier,
   AGE_TIER_LABEL,
@@ -1879,10 +1879,9 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
       correctIndex: g.correctIndex,
       explanation: g.explanation,
     }))
-    // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): "8문제 기준
-    // 90초"를 문제 수에 비례 적용한 제한 시간을 여기서 한 번만 정해
-    // 토큰에 서명해 넣는다(finalExamDurationSeconds 참고).
-    const examDeadlineAt = Date.now() + finalExamDurationSeconds(questions.length) * 1000
+    // 지시서(누리AI 성장 시스템 고도화 11번): 연령대별 고정 제한
+    // 시간(예: 10대 135초)을 여기서 한 번만 정해 토큰에 서명해 넣는다.
+    const examDeadlineAt = Date.now() + finalExamDurationSecondsForTier(tier) * 1000
     const examToken = signFinalExamToken({
       userId,
       characterId: character.id,
@@ -2067,12 +2066,13 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
     // 제출도 이 핸들러가 그대로 채점할 수 있다.
     const wrongQuestionsFull = resolvedQuestions.filter((q, idx) => answers[idx] !== q.correctIndex)
     // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 재시험도
-    // 같은 공식(문제당 11.25초)으로 제한 시간을 새로 정한다 — 오답
-    // 문제 수가 원래 시험보다 적으므로 재시험 제한 시간도 그만큼
-    // 짧다. 재시험이 지금부터 "진행 중인 시험"이 되므로, 재사용
-    // 저장소(active_final_exam_token)도 이 토큰으로 갈아끼운다
-    // (2차 불합격으로 막히면 더 볼 시험이 없으니 NULL로 지운다).
-    const retakeExamDeadlineAt = blocked ? null : Date.now() + finalExamDurationSeconds(wrongQuestionsFull.length) * 1000
+    // 이 티어의 문제당 초(고정 제한 시간 ÷ 정식 문제 수)를 그대로
+    // 재사용해 제한 시간을 새로 정한다 — 오답 문제 수가 원래 시험보다
+    // 적으므로 재시험 제한 시간도 그만큼 짧다. 재시험이 지금부터
+    // "진행 중인 시험"이 되므로, 재사용 저장소(active_final_exam_token)
+    // 도 이 토큰으로 갈아끼운다(2차 불합격으로 막히면 더 볼 시험이
+    // 없으니 NULL로 지운다).
+    const retakeExamDeadlineAt = blocked ? null : Date.now() + finalExamRetakeDurationSeconds(tier, resolvedQuestions.length, wrongQuestionsFull.length) * 1000
     const retakeExamToken =
       blocked || !retakeExamDeadlineAt
         ? null
