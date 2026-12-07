@@ -2208,6 +2208,10 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
 // 지시서(건물 종류별 크기 차등 적용 + 공공기관 건물 유형 추가):
 // 지하철역·철도역을 위한 'transit', 주민센터·구청 등 공공기관을
 // 위한 'public_institution' 추가.
+// 지시서(건물 짓기 메뉴에 자가(집) 추가): 학생·취업준비생·프리랜서·
+// 재택근무자·은퇴자 등 직업과 무관하게 고를 수 있는 'home' 추가 —
+// 직업 분류와 건물 유형은 독립적으로 관리한다(실제 주택 소유 여부와
+// 무관한 가상의 집).
 const BUILDING_TYPES = [
   'store',
   'office',
@@ -2219,6 +2223,7 @@ const BUILDING_TYPES = [
   'restaurant',
   'transit',
   'public_institution',
+  'home',
   'other',
 ] as const
 const MAX_BUILDING_NAME_LENGTH = 30
@@ -2237,6 +2242,7 @@ const BUILDING_SIZE_TIER: Record<(typeof BUILDING_TYPES)[number], number> = {
   store: 1,
   restaurant: 1,
   pharmacy: 1,
+  home: 1,
   other: 1,
   office: 2,
   religious: 2,

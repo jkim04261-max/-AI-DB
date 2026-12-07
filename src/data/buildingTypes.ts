@@ -25,6 +25,12 @@ import buildingCommonSrc from '../assets/grow/town/buildings/building-common.web
 // 구청·경찰서·공기업처럼 "공공기관" 전용 유형을 별도로 둔다 —
 // office(회사·사무실)와 구분해 실제 청사처럼 더 크게(3칸) 짓는다.
 // 지하철·철도역(transit)은 기존 그대로 분리 유지한다.
+// 지시서(건물 짓기 메뉴에 자가(집) 추가): 학생·취업준비생·프리랜서·
+// 재택근무자·은퇴자 등 "직업으로 분류되지 않는" 사용자도 건물을
+// 지을 수 있도록 'home'(자가·집)을 더한다 — 직업 분류와는 완전히
+// 독립적이라(suggestedBuildingType은 여전히 profession 기준으로만
+// 추천값을 고른다) 어떤 프로필이든 건물 유형 그리드에서 직접
+// 선택할 수 있다. 실제 주택 소유 여부와 무관한 가상의 집이다.
 export type BuildingType =
   | 'store'
   | 'office'
@@ -36,6 +42,7 @@ export type BuildingType =
   | 'restaurant'
   | 'transit'
   | 'public_institution'
+  | 'home'
   | 'other'
 
 export const BUILDING_TYPES: BuildingType[] = [
@@ -49,6 +56,7 @@ export const BUILDING_TYPES: BuildingType[] = [
   'restaurant',
   'transit',
   'public_institution',
+  'home',
   'other',
 ]
 
@@ -63,6 +71,7 @@ export const BUILDING_TYPE_LABEL: Record<BuildingType, string> = {
   restaurant: '식당·음식점',
   transit: '지하철·철도역',
   public_institution: '공공기관',
+  home: '자가(집)',
   other: '기타 건물',
 }
 
@@ -77,6 +86,7 @@ export const BUILDING_TYPE_ICON: Record<BuildingType, string> = {
   restaurant: '🍽️',
   transit: '🚉',
   public_institution: '🏛️',
+  home: '🏡',
   other: '🏠',
 }
 
@@ -90,6 +100,7 @@ export const BUILDING_SIZE_TIER: Record<BuildingType, number> = {
   store: 1,
   restaurant: 1,
   pharmacy: 1,
+  home: 1,
   other: 1,
   office: 2,
   religious: 2,
@@ -113,6 +124,11 @@ const BUILDING_NAME_FIELD_LABEL_BY_TYPE: Record<BuildingType, string> = {
   restaurant: '식당명',
   transit: '역 이름',
   public_institution: '기관명',
+  // 지시서(건물 짓기 메뉴에 자가(집) 추가 "건물 이름은 사용자가 직접
+  // 입력할 수 있도록 한다"): 집은 상호·기관명이 아니라 자유로운
+  // 이름(예: "우리집", "행복한 보금자리")을 붙이는 공간이라 라벨도
+  // 다르게 안내한다.
+  home: '집 이름',
   other: '건물 이름',
 }
 
@@ -145,6 +161,13 @@ export const BUILDING_TYPE_IMAGE: Record<BuildingType, string> = {
   // 이미지 자산 필요 목록에 포함) — 회사·사무실과 같은 공통 건물
   // 그래픽을 임시로 재사용한다(절대 '기타'의 펜션 모양이 아니다).
   public_institution: buildingCommonSrc,
+  // 지시서(건물 짓기 메뉴에 자가(집) 추가 "주택 외관 이미지"): 전용
+  // 자가 외관 이미지는 아직 없다(신규 이미지 자산 필요 목록에 포함) —
+  // 기존 'other'(기타 건물) 외관이 이미 집·펜션 모양으로 그려져 있어
+  // (바로 아래 other의 주석 참고) 가장 자연스러운 임시 대체재로
+  // 재사용한다. 기존 파일을 삭제·대체 제작하지 않고 그대로 재사용할
+  // 뿐이다.
+  home: buildingOtherSrc,
   other: buildingOtherSrc,
 }
 

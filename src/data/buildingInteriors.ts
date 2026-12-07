@@ -50,6 +50,14 @@ export const BUILDING_TYPE_INTERIOR: Record<BuildingType, BuildingInterior> = {
   // 이미지는 아직 없다(신규 자산 필요 목록에 포함) — 회사·사무실
   // 내부 이미지를 재사용한다(가정집·펜션 배경으로 연결되지 않도록).
   public_institution: { pc: officePc, mobile: officeMobile },
+  // 지시서(건물 짓기 메뉴에 자가(집) 추가 "아늑한 주거 공간 실내
+  // 배경"): 전용 자가 실내 이미지는 아직 없다(신규 자산 필요 목록에
+  // 포함) — 'other'(기타 건물)가 이미 집·펜션 분위기의 아늑한 실내
+  // 이미지라서 가장 자연스러운 임시 대체재로 재사용한다. home은
+  // 직업군 배경(job-category)으로 다시 판단되지 않는 "이미 뚜렷한
+  // 유형"으로 취급해(아래 sceneForCharacterBackground), 어떤 직업을
+  // 가졌든 자가를 지으면 항상 이 아늑한 집 내부가 뜬다.
+  home: { pc: otherPc, mobile: otherMobile },
   other: { pc: otherPc, mobile: otherMobile },
 }
 

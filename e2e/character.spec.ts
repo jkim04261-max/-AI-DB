@@ -1247,6 +1247,100 @@ for (const fixture of [
   })
 }
 
+// 지시서(건물 짓기 메뉴에 자가(집) 추가): 직업·근무지가 전혀 없는
+// 프리랜서도("학생/취업준비생/프리랜서/재택근무자/은퇴자 등 누구나
+// 선택할 수 있도록") 건물 유형 그리드에서 '자가(집)'을 직접 골라
+// 지을 수 있고, 지으면 아늑한 집 내부 배경이 뜨는지 확인한다.
+test('a freelancer with no profession category can build a 자가(집) home and sees the cozy home interior', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let completeBuildingBody: Record<string, unknown> | null = null
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          characters: [
+            {
+              id: 1,
+              user_id: USER.id,
+              companion_type: 'nuri',
+              stage: 'child',
+              profession: 'custom',
+              custom_profession_label: '프리랜서',
+              level: 1,
+              exp: 0,
+              address: '서울시 광진구 자양동',
+              building_built_at: null,
+              building_type: null,
+              building_name: null,
+              building_plot_id: null,
+              age_tier: 'toddler',
+              created_at: new Date().toISOString(),
+            },
+          ],
+        }),
+      })
+      return true
+    }
+    if (method === 'POST' && action === 'complete-building') {
+      completeBuildingBody = route.request().postDataJSON() as Record<string, unknown>
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          character: {
+            id: 1,
+            user_id: USER.id,
+            companion_type: 'nuri',
+            stage: 'child',
+            profession: 'custom',
+            custom_profession_label: '프리랜서',
+            level: 1,
+            exp: 0,
+            address: completeBuildingBody.address,
+            building_built_at: new Date().toISOString(),
+            building_type: completeBuildingBody.buildingType,
+            building_name: completeBuildingBody.buildingName,
+            building_plot_id: completeBuildingBody.plotId,
+            age_tier: 'toddler',
+            created_at: new Date().toISOString(),
+          },
+        }),
+      })
+      return true
+    }
+    return false
+  })
+
+  await page.goto('/grow')
+  await page.getByTestId('town-building-pick-location-button').click()
+  await page.getByTestId('town-building-plot').first().click()
+  // 기존 건물 유형(상가·회사·학교 등)은 그대로 남아 있고, '자가(집)'은
+  // 그 옆에 새로 추가된 선택지일 뿐이다.
+  await expect(page.getByTestId('town-building-type-home')).toBeVisible()
+  await page.getByTestId('town-building-type-home').click()
+  // 집은 상호명이 아니라 사용자가 직접 지은 자유로운 이름을 쓴다.
+  await expect(page.getByTestId('town-building-name-input')).toHaveAttribute('placeholder', /이름/)
+  await page.getByTestId('town-building-name-input').fill('행복한 보금자리')
+  await page.getByTestId('town-building-start-button').click()
+  await expect(page.getByTestId('town-building-walking-character')).toBeVisible({ timeout: 5000 })
+  await page.getByTestId('town-building-skip-walk-button').click()
+  await expect(page.getByTestId('town-building-complete-message')).toBeVisible({ timeout: 5000 })
+  await expect(page.getByTestId('town-building-complete-message')).toContainText('행복한 보금자리')
+  await expect(page.getByTestId('town-building-interior-image')).toHaveAttribute('data-building-type', 'home', { timeout: 5000 })
+  // 전용 자가 실내 이미지가 아직 없어(신규 자산 필요 목록), 이미 집
+  // 분위기인 기존 other-interior 자산을 재사용한다.
+  await expect(page.getByTestId('town-building-interior-image')).toHaveAttribute('srcset', /other-interior/, { timeout: 5000 })
+  await page.getByTestId('town-building-complete-button').click()
+
+  await expect.poll(() => completeBuildingBody).toBeTruthy()
+  expect(completeBuildingBody?.buildingType).toBe('home')
+  expect(completeBuildingBody?.buildingName).toBe('행복한 보금자리')
+})
+
 // 지시서(PR #161 긴급 보완): 건물 이름 초안은 직장·상호·기관명을
 // 직업명보다 우선한다 — "삼성동 주민센터 복지공무원"처럼 직업명까지
 // 붙여 보여주던 오류를 고친다("삼성동 주민센터"만 자동으로 채워져야
