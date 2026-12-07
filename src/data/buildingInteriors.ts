@@ -85,15 +85,27 @@ export function sceneForBuilding(buildingType: BuildingType | null): SceneTheme 
   }
 }
 
-// 지시서(누리AI 키우기 직업군별 배경 자동 적용 개선): 건물 유형이
-// 이미 뚜렷하게 맞는 8종(상가·회사·학교·병원·약국·공장·종교시설·
-// 식당)이면 지금까지처럼 그 건물의 내부 이미지를 그대로 쓴다 — 이미
-// 정확히 맞는 기존 동작을 바꾸지 않는다. 건물 정보가 없거나(null)
-// "기타 건물"(other, 어떤 직업에도 맞지 않아 집 모양 이미지가 뜨던
-// 자리)을 지은 경우에만, 직업·근무지(건물명) 기준 배경 카테고리로
-// 다시 판단한다 — 예: 개그맨이 MBC 방송국을 "기타 건물"로 지었다면
-// 방송국 카테고리로 분류되고, 아직 방송국 전용 이미지가 없으므로
-// 집처럼 보이는 other-interior 대신 중립적인 마법진 도서관을 보여준다.
+// 지시서(직업별 실내 배경 매핑 오류 수정): 건물 유형이 이미 뚜렷하게
+// 맞는 8종(회사·학교·병원·약국·공장·종교시설·식당·지하철·공공기관)
+// 이면 지금까지처럼 그 건물의 내부 이미지를 그대로 쓴다 — 이미 정확히
+// 맞는 기존 동작을 바꾸지 않는다. 건물 정보가 없거나(null), "기타
+// 건물"(other, 어떤 직업에도 맞지 않아 집 모양 이미지가 뜨던 자리)을
+// 지었거나, "상가·개인사업장"(store)을 지은 경우에는 직업·근무지
+// (건물명) 기준 배경 카테고리로 다시 판단한다.
+//
+// store를 other와 똑같이 취급하도록 바꾼 이유(버그 수정): store는
+// "상가·개인사업장"이라는 이름 그대로 왁싱샵·네일샵·헤어살롱·편의점·
+// 카페 등 서로 전혀 다른 업종이 전부 모이는 가장 넓은 범주다(직업
+// 카테고리 'service'/'culture'의 기본 추천값이 store다 — buildingTypes.ts
+// 의 suggestedBuildingType 참고). 그런데 이 분기가 store를 "이미
+// 뚜렷하게 맞는 유형"으로 취급해 곧장 하나의 공용 상점 내부 이미지로
+// 보내버리는 바람에, 예를 들어 '왁싱관리사'가 store를 지으면 뷰티샵이
+// 아니라 문구·잡화점 내부가 뜨는 문제가 있었다 — 등록 직업 중
+// 'massage-therapist'(마사지 테라피스트, PROFESSION_BACKGROUND_CATEGORY
+// 상 'beauty')조차 store를 지으면 이 버그를 똑같이 겪었다. 예: 개그맨이
+// MBC 방송국을 지으면(과거엔 other로만, 이제는 store로도) 방송국
+// 카테고리로 분류되고, 아직 방송국 전용 이미지가 없을 때만 중립적인
+// 마법진 도서관을 보여준다.
 export function sceneForCharacterBackground(params: {
   buildingType: BuildingType | null
   profession: ProfessionId | null
@@ -101,11 +113,12 @@ export function sceneForCharacterBackground(params: {
   buildingName: string | null
   // 지시서(PR #161 긴급 보완): 직장·상호·기관명 — 등록돼 있으면
   // 직업명보다 우선해서 카테고리를 추정한다(resolveJobBackgroundCategory
-  // 참고). 사용자가 명시적으로 고른 buildingType(위 분기)은 그대로 존중.
+  // 참고). 사용자가 명시적으로 고른, 이미 구체적인 buildingType(아래
+  // 분기)은 그대로 존중한다.
   workplaceLabel?: string | null
 }): SceneTheme {
   const { buildingType, profession, customProfessionLabel, buildingName, workplaceLabel = null } = params
-  if (buildingType && buildingType !== 'other') {
+  if (buildingType && buildingType !== 'other' && buildingType !== 'store') {
     return sceneForBuilding(buildingType)
   }
   const category = resolveJobBackgroundCategory(profession, customProfessionLabel, buildingName, workplaceLabel)
