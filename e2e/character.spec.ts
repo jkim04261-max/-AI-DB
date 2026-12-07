@@ -877,6 +877,89 @@ test('a freshly created character with no building yet walks through the full 2.
   await expect(page.getByRole('img', { name: '누리 캐릭터, 대기 중' })).toBeVisible()
 })
 
+// 지시서(전국 건물짓기 시스템 — 건물 크기 확대 및 명칭 가독성 개선):
+// 긴 기관명이 말줄임표(...)로 잘리지 않고 그대로(자동 줄바꿈으로)
+// 보이는지, 건물 그림이 기존(2.25rem≈36px)보다 눈에 띄게 커졌는지
+// (2.5~3배 요청 — 2.6배 적용 결과인 ~93.6px보다 커야 함), 건설 완료
+// 직후 황금빛 반짝임이 떴다가 사라지는지 확인한다.
+test('a long institution name wraps instead of being ellipsis-truncated, the placed building renders ~2.6x larger, and a golden sparkle shows briefly after construction', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  let completeBuildingBody: Record<string, unknown> | null = null
+  await mockCharacterApi(page, async (route, action, method) => {
+    if (method === 'GET' && !action) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ characters: [] }) })
+      return true
+    }
+    if (method === 'POST' && !action) {
+      const body = route.request().postDataJSON() as { companionType: string }
+      const created = {
+        id: 1, user_id: USER.id, companion_type: body.companionType, stage: 'child', profession: 'civil-servant',
+        level: 1, exp: 0, address: null, building_built_at: null, building_type: null, building_name: null,
+        building_plot_id: null, building_region_id: null, created_at: new Date().toISOString(),
+      }
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ character: created }) })
+      return true
+    }
+    if (method === 'POST' && action === 'complete-building') {
+      completeBuildingBody = route.request().postDataJSON() as Record<string, unknown>
+      const updated = {
+        id: 1, user_id: USER.id, companion_type: completeBuildingBody.companionType, stage: 'child', profession: 'civil-servant',
+        level: 1, exp: 0, address: completeBuildingBody.address, building_built_at: new Date().toISOString(),
+        building_type: completeBuildingBody.buildingType, building_name: completeBuildingBody.buildingName,
+        building_plot_id: completeBuildingBody.plotId, building_region_id: completeBuildingBody.regionId,
+        created_at: new Date().toISOString(),
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ character: updated }) })
+      return true
+    }
+    return false
+  })
+
+  const LONG_NAME = '서울특별시 강남구청 평생학습관 부설 시민행정복지종합지원센터'
+
+  await page.goto('/grow')
+  await page.getByTestId('character-create-nuri').click()
+  await page.getByTestId('opening-profile-region-input').fill('서울특별시 강남구')
+  await page.getByTestId('opening-profile-start-button').click()
+  await page.getByTestId('town-building-pick-location-button').click()
+  await page.getByTestId('town-building-plot').first().click()
+  await page.getByTestId('town-building-type-public_institution').click()
+  await page.getByTestId('town-building-name-input').fill(LONG_NAME)
+  await page.getByTestId('town-building-start-button').click()
+  // 건설 완료 직후(아직 2초 이내) 황금빛 반짝임 효과가 보여야 한다 —
+  // skip-walk를 눌러 'walking'을 건너뛰어도(지시서 4번) 타이머는 그대로
+  // 살아 있어야 한다(이전 버그: skip 시 반짝임이 영원히 안 꺼짐).
+  await page.getByTestId('town-building-skip-walk-button').click()
+  await expect(page.getByTestId('town-building-complete-message')).toBeVisible({ timeout: 5000 })
+  await expect(page.getByTestId('town-building-sparkle')).toBeVisible()
+
+  // 'entering' 단계는 외부 화면을 잠깐(EXTERIOR_HOLD_MS)만 보여주고
+  // 곧 내부 화면으로 넘어가 버린다(그러면 BuildingMarker 자체가
+  // 사라진다) — 간판·건물 그림 검증은 외부 화면이 떠 있는 지금
+  // 바로 끝내고, "반짝임이 2초 뒤 사라지는지"는 맨 마지막에 확인한다.
+  const sign = page.getByTestId('town-building-placed-sign')
+  // 말줄임표로 잘리지 않고 전체 명칭이 그대로 DOM에 있어야 한다.
+  await expect(sign).toHaveText(LONG_NAME)
+  // truncate 클래스(overflow 숨김+ellipsis)가 더 이상 안 붙어 있고,
+  // 자동 줄바꿈 클래스가 붙어 있어야 한다.
+  await expect(sign).not.toHaveClass(/truncate/)
+  await expect(sign).toHaveClass(/whitespace-normal/)
+  await expect(sign).toHaveClass(/break-words/)
+
+  // 건물 그림이 기존 대비 2.5배 이상 커졌는지 — tier 3(public_institution)
+  // 기준 이전 크기(2.25rem×1.75=39.375px)의 2.5배(≈98px)보다 커야
+  // 한다(실제 적용값은 2.6배×tier 스케일 1.7 ≈ 157px).
+  const builtImg = page.getByTestId('town-building-placed').locator('img')
+  const box = await builtImg.boundingBox()
+  expect(box?.width ?? 0).toBeGreaterThan(98)
+
+  // 2초가 지나면(또는 내부 화면으로 넘어가 마커 자체가 사라지면)
+  // 반짝임은 더 이상 보이지 않는다.
+  await expect(page.getByTestId('town-building-sparkle')).toHaveCount(0, { timeout: 3000 })
+})
+
 // 지시서(전국 17개 지역 2.5D 우리동네 지도): "지역 변경" 버튼으로 다른
 // 지역 지도를 둘러보고, 그 지역의 부지에 건물을 지으면 regionId까지
 // 함께 저장되는지 확인한다 — 지역을 바꾸면 이전 지역에서 고른 부지

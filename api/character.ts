@@ -2297,7 +2297,12 @@ const BUILDING_TYPES = [
   'home',
   'other',
 ] as const
-const MAX_BUILDING_NAME_LENGTH = 30
+// 지시서(건물 크기 확대 및 명칭 가독성 개선 2번 "긴 명칭을 말줄임표로
+// 생략하지 마세요"): 프런트(TownBuildingScreen의 건물 이름 입력란
+// maxLength)와 반드시 같은 값이어야 한다 — 간판이 자동 줄바꿈으로
+// 바뀌면서 실제 기관명 길이를 더 넉넉히 받을 수 있도록 30자에서
+// 60자로 늘렸다.
+const MAX_BUILDING_NAME_LENGTH = 60
 const MAX_PLOT_ID_LENGTH = 40
 const MAX_REGION_ID_LENGTH = 20
 // 지시서(건물 종류별 크기 차등 적용): src/data/buildingTypes.ts의
