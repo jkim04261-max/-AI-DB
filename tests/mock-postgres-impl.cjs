@@ -450,6 +450,7 @@ function sql(strings, ...values) {
     row.mission_unlocked_tier = null
     row.final_exam_attempts = 0
     row.final_exam_passed = false
+    row.active_final_exam_token = null
     row.reset_at = new Date().toISOString()
     return Promise.resolve({
       rows: [
@@ -466,6 +467,7 @@ function sql(strings, ...values) {
           focus_percent: row.focus_percent,
           final_exam_attempts: row.final_exam_attempts,
           final_exam_passed: row.final_exam_passed,
+          active_final_exam_token: row.active_final_exam_token,
           reset_at: row.reset_at,
           address: row.address ?? null,
           building_built_at: row.building_built_at ?? null,
@@ -529,6 +531,7 @@ function sql(strings, ...values) {
           focus_percent: row.focus_percent ?? 90,
           final_exam_attempts: row.final_exam_attempts ?? 0,
           final_exam_passed: row.final_exam_passed ?? false,
+          active_final_exam_token: row.active_final_exam_token ?? null,
           reset_at: row.reset_at ?? null,
           address: row.address ?? null,
           building_built_at: row.building_built_at ?? null,
@@ -610,23 +613,50 @@ function sql(strings, ...values) {
     if (row) {
       row.final_exam_passed = true
       row.mission_unlocked_tier = 'teen'
+      row.active_final_exam_token = null
     }
     return Promise.resolve({ rows: [] })
   }
 
-  // --- handleSubmitFinalExam's pass-path UPDATE (final_exam_passed only). ---
+  // --- handleSubmitFinalExam's pass-path UPDATE (final_exam_passed +
+  // active_final_exam_token = NULL, 둘 다 리터럴이라 바인드 값은
+  // [characterId, userId] 그대로다 — 지시서(종합 최종 시험 제한 시간
+  // 단축 및 긴장감 강화): 합격하면 재진입용 활성 토큰도 함께 지운다. ---
   if (has(text, 'UPDATE characters', 'SET final_exam_passed = true')) {
     const [characterId, userId] = values
     const row = state.characters.find((c) => c.id === characterId && c.user_id === userId)
-    if (row) row.final_exam_passed = true
+    if (row) {
+      row.final_exam_passed = true
+      row.active_final_exam_token = null
+    }
     return Promise.resolve({ rows: [] })
   }
 
-  // --- handleSubmitFinalExam's fail-path UPDATE (final_exam_attempts). ---
+  // --- handleSubmitFinalExam's fail-path UPDATE (final_exam_attempts +
+  // active_final_exam_token). 지시서(종합 최종 시험 제한 시간 단축 및
+  // 긴장감 강화): 1차 불합격이면 재시험 토큰(새 타이머 포함)으로
+  // 갈아끼우고, 2차 불합격(blocked)이면 NULL로 지운다 — 둘 다 바인드
+  // 값이라 순서가 [newAttempts, activeToken, characterId, userId]로
+  // 하나 늘었다. ---
   if (has(text, 'UPDATE characters', 'SET final_exam_attempts =')) {
-    const [newAttempts, characterId, userId] = values
+    const [newAttempts, activeToken, characterId, userId] = values
     const row = state.characters.find((c) => c.id === characterId && c.user_id === userId)
-    if (row) row.final_exam_attempts = newAttempts
+    if (row) {
+      row.final_exam_attempts = newAttempts
+      row.active_final_exam_token = activeToken ?? null
+    }
+    return Promise.resolve({ rows: [] })
+  }
+
+  // --- handleGetFinalExam이 새로 발급한 시험 토큰을 재진입·새로고침
+  // 대비용으로 저장하는 UPDATE(지시서: 종합 최종 시험 제한 시간 단축
+  // 및 긴장감 강화). SET final_exam_attempts/_passed와 겹치지 않는
+  // 유일한 'active_final_exam_token' 단독 SET이라 다른 매처들보다
+  // 뒤에 둬도 안전하다. ---
+  if (has(text, 'UPDATE characters', 'SET active_final_exam_token =') && !has(text, 'final_exam_attempts')) {
+    const [examToken, characterId, userId] = values
+    const row = state.characters.find((c) => c.id === characterId && c.user_id === userId)
+    if (row) row.active_final_exam_token = examToken
     return Promise.resolve({ rows: [] })
   }
 
@@ -698,6 +728,7 @@ function sql(strings, ...values) {
               focus_percent: row.focus_percent ?? 90,
               final_exam_attempts: row.final_exam_attempts ?? 0,
               final_exam_passed: row.final_exam_passed ?? false,
+              active_final_exam_token: row.active_final_exam_token ?? null,
               reset_at: row.reset_at ?? null,
               address: row.address ?? null,
               building_built_at: row.building_built_at ?? null,
@@ -732,6 +763,7 @@ function sql(strings, ...values) {
         focus_percent: c.focus_percent ?? 90,
         final_exam_attempts: c.final_exam_attempts ?? 0,
         final_exam_passed: c.final_exam_passed ?? false,
+        active_final_exam_token: c.active_final_exam_token ?? null,
         reset_at: c.reset_at ?? null,
         address: c.address ?? null,
         building_built_at: c.building_built_at ?? null,
@@ -768,6 +800,7 @@ function sql(strings, ...values) {
       focus_percent: 90,
       final_exam_attempts: 0,
       final_exam_passed: false,
+      active_final_exam_token: null,
       reset_at: null,
       address: null,
       building_built_at: null,
@@ -792,6 +825,7 @@ function sql(strings, ...values) {
           focus_percent: 90,
           final_exam_attempts: 0,
           final_exam_passed: false,
+          active_final_exam_token: null,
           reset_at: null,
           address: null,
           building_built_at: null,

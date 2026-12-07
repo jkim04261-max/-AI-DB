@@ -318,6 +318,16 @@ export function ensureCharacterTables() {
       await sql`
         ALTER TABLE characters ADD COLUMN IF NOT EXISTS final_exam_passed BOOLEAN NOT NULL DEFAULT false
       `
+      // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): "새로고침·
+      // 화면 이탈·모달 재진입으로 시험 시간이 초기화되지 않도록"
+      // 하려면, 발급한 시험 토큰(문제·마감 시각이 서명돼 담긴 opaque
+      // 문자열)을 서버가 기억해 뒀다가 같은 시험을 다시 요청해도 새
+      // 문제·새 타이머를 내주지 않고 그대로 재사용해야 한다 — 이
+      // 컬럼이 그 저장소다. NULL이면(진행 중인 시험 없음) 평소처럼
+      // 새로 발급한다.
+      await sql`
+        ALTER TABLE characters ADD COLUMN IF NOT EXISTS active_final_exam_token TEXT
+      `
       // "처음부터 다시 키우기"의 저장소 — 기존 지식 기록(character_
       // knowledge_entries)을 실제로 DELETE하면 되돌릴 수 없어 위험하므로
       // (사용자 확인: "레벨/경험치/진행도만 리셋"), 대신 이 시각 이후에
@@ -773,6 +783,7 @@ export interface CharacterRow {
   focus_percent: number
   final_exam_attempts: number
   final_exam_passed: boolean
+  active_final_exam_token: string | null
   reset_at: string | null
   address: string | null
   building_built_at: string | null

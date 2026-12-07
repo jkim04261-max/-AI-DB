@@ -48,7 +48,7 @@ import {
 } from './_lib/characterGrowth'
 import { getQuestionsForProfession, getQuestionById } from './_lib/examQuestions'
 import { signObjectiveQuizToken, verifyObjectiveQuizToken } from './_lib/objectiveQuizToken'
-import { signFinalExamToken, verifyFinalExamToken } from './_lib/finalExamToken'
+import { signFinalExamToken, verifyFinalExamToken, finalExamDurationSeconds } from './_lib/finalExamToken'
 import {
   meetsAgeTier,
   AGE_TIER_LABEL,
@@ -366,7 +366,7 @@ async function findOwnCharacter(userId: number, companionType: unknown): Promise
   if (typeof companionType !== 'string' || !COMPANION_TYPES.has(companionType)) return null
 
   const result = await sql<CharacterRow>`
-    SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
+    SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, active_final_exam_token, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     FROM characters
     WHERE user_id = ${userId} AND companion_type = ${companionType}
   `
@@ -386,7 +386,7 @@ async function handleGet(res: VercelResponse, userId: number) {
     await ensureCharacterTables()
 
     const result = await sql<CharacterRow>`
-      SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
+      SELECT id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, active_final_exam_token, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
       FROM characters
       WHERE user_id = ${userId}
       ORDER BY created_at ASC
@@ -566,7 +566,7 @@ async function handlePatch(req: VercelRequest, res: VercelResponse, userId: numb
       SET profession = ${profession}, custom_profession_label = ${normalizedCustomLabel},
           workplace_label = COALESCE(${normalizedWorkplace || null}, workplace_label)
       WHERE user_id = ${userId} AND companion_type = ${companionType}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, active_final_exam_token, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     `
     const character = updated.rows[0]
     if (!character) {
@@ -1802,6 +1802,26 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
       return
     }
 
+    // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화 "새로고침·
+    // 화면 이탈·모달 재진입으로 시험 시간이 초기화되지 않도록"): 이미
+    // 발급해 둔(그리고 아직 제출하지 않은) 시험 토큰이 남아 있고, 그
+    // 토큰이 지금 티어의 것이며 아직 서명 유효기간이 지나지 않았다면
+    // — 새 문제를 다시 뽑지 않고 그 토큰을 그대로 돌려준다. 그래야
+    // 같은 질문·같은 마감 시각(deadlineAt)이 유지되어, 사용자가
+    // 새로고침하거나 모달을 닫았다 다시 열어도 타이머가 처음부터
+    // 다시 시작되지 않는다.
+    const activeToken = verifyFinalExamToken(character.active_final_exam_token)
+    if (activeToken && activeToken.userId === userId && activeToken.characterId === character.id && activeToken.tier === tier) {
+      res.status(200).json({
+        questions: activeToken.questions.map((q) => ({ id: q.id, text: q.text, choices: q.choices })),
+        examToken: character.active_final_exam_token,
+        examDeadlineAt: activeToken.deadlineAt,
+        attemptNumber: character.final_exam_attempts + 1,
+        passScore: FINAL_EXAM_PASS_SCORE,
+      })
+      return
+    }
+
     const progress = await getMissionProgress(userId, character.id, tier, character.reset_at, character.final_exam_passed)
     if (!progress.allConfirmed) {
       res.status(400).json({ error: `${MISSIONS_REQUIRED_TOTAL_BY_TIER[tier]}개 학습을 모두 끝내야 종합 최종 시험을 볼 수 있어요.` })
@@ -1859,17 +1879,27 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
       correctIndex: g.correctIndex,
       explanation: g.explanation,
     }))
+    // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): "8문제 기준
+    // 90초"를 문제 수에 비례 적용한 제한 시간을 여기서 한 번만 정해
+    // 토큰에 서명해 넣는다(finalExamDurationSeconds 참고).
+    const examDeadlineAt = Date.now() + finalExamDurationSeconds(questions.length) * 1000
     const examToken = signFinalExamToken({
       userId,
       characterId: character.id,
       companionType: String(companionType),
       tier,
       questions,
+      deadlineAt: examDeadlineAt,
     })
+    // 새로고침·화면 이탈·모달 재진입에도 같은 시험(같은 질문·같은
+    // 마감 시각)을 그대로 돌려줄 수 있도록 서버에 기억해 둔다 — 위의
+    // "이미 발급된 토큰 재사용" 분기가 다음 요청부터 이 값을 읽는다.
+    await sql`UPDATE characters SET active_final_exam_token = ${examToken} WHERE id = ${character.id} AND user_id = ${userId}`
 
     res.status(200).json({
       questions: questions.map((q) => ({ id: q.id, text: q.text, choices: q.choices })),
       examToken,
+      examDeadlineAt,
       attemptNumber: character.final_exam_attempts + 1,
       passScore: FINAL_EXAM_PASS_SCORE,
     })
@@ -1960,7 +1990,11 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
     const passed = correctCount === resolvedQuestions.length
 
     if (passed) {
-      await sql`UPDATE characters SET final_exam_passed = true WHERE id = ${character.id} AND user_id = ${userId}`
+      // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 합격하면
+      // 더 이상 다시 제출할 일이 없으므로, 재진입 시 재사용하던 활성
+      // 토큰도 함께 지운다(안 지우면 이미 합격한 뒤에도 "이어서
+      // 풀 시험"이 남아 있는 것처럼 보일 수 있다).
+      await sql`UPDATE characters SET final_exam_passed = true, active_final_exam_token = NULL WHERE id = ${character.id} AND user_id = ${userId}`
       // 지시서(종합 최종 시험 합격 및 캐릭터 성장 전환 연출 개선): 시험
       // 합격과 연령대 성장 확정을 분리한다 — 합격 직후 바로
       // maybeEvolveAgeTier를 불러 진화시키지 않고, final_exam_passed만
@@ -2023,7 +2057,6 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
     }
 
     const newAttempts = character.final_exam_attempts + 1
-    await sql`UPDATE characters SET final_exam_attempts = ${newAttempts} WHERE id = ${character.id} AND user_id = ${userId}`
     const blocked = newAttempts >= 2
     const message = buildFinalExamResultMessage(false, score, newAttempts, null)
 
@@ -2033,15 +2066,28 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
     // text/choices만 내려가고 정답 인덱스는 노출하지 않는다), 재시험
     // 제출도 이 핸들러가 그대로 채점할 수 있다.
     const wrongQuestionsFull = resolvedQuestions.filter((q, idx) => answers[idx] !== q.correctIndex)
-    const retakeExamToken = blocked
-      ? null
-      : signFinalExamToken({
-          userId,
-          characterId: character.id,
-          companionType: String(companionType),
-          tier,
-          questions: wrongQuestionsFull,
-        })
+    // 지시서(종합 최종 시험 제한 시간 단축 및 긴장감 강화): 재시험도
+    // 같은 공식(문제당 11.25초)으로 제한 시간을 새로 정한다 — 오답
+    // 문제 수가 원래 시험보다 적으므로 재시험 제한 시간도 그만큼
+    // 짧다. 재시험이 지금부터 "진행 중인 시험"이 되므로, 재사용
+    // 저장소(active_final_exam_token)도 이 토큰으로 갈아끼운다
+    // (2차 불합격으로 막히면 더 볼 시험이 없으니 NULL로 지운다).
+    const retakeExamDeadlineAt = blocked ? null : Date.now() + finalExamDurationSeconds(wrongQuestionsFull.length) * 1000
+    const retakeExamToken =
+      blocked || !retakeExamDeadlineAt
+        ? null
+        : signFinalExamToken({
+            userId,
+            characterId: character.id,
+            companionType: String(companionType),
+            tier,
+            questions: wrongQuestionsFull,
+            deadlineAt: retakeExamDeadlineAt,
+          })
+    await sql`
+      UPDATE characters SET final_exam_attempts = ${newAttempts}, active_final_exam_token = ${retakeExamToken}
+      WHERE id = ${character.id} AND user_id = ${userId}
+    `
 
     res.status(200).json({
       passed: false,
@@ -2051,6 +2097,7 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
       attemptNumber: newAttempts,
       blocked,
       retakeExamToken,
+      retakeExamDeadlineAt,
       wrongQuestions: wrongQuestionsFull.map((q) => ({ id: q.id, text: q.text, choices: q.choices, correctAnswer: q.choices[q.correctIndex], explanation: q.explanation })),
     })
   } catch (err) {
@@ -2154,7 +2201,7 @@ async function handlePurchaseFinalExamPass(req: VercelRequest, res: VercelRespon
     }
 
     await sql`
-      UPDATE characters SET final_exam_passed = true, mission_unlocked_tier = 'teen'
+      UPDATE characters SET final_exam_passed = true, mission_unlocked_tier = 'teen', active_final_exam_token = NULL
       WHERE id = ${character.id} AND user_id = ${userId}
     `
     const missionProgress = await getMissionProgress(userId, character.id, 'teen', character.reset_at)
@@ -2203,9 +2250,9 @@ async function handleResetCharacterProgress(req: VercelRequest, res: VercelRespo
     const updated = await sql<CharacterRow>`
       UPDATE characters
       SET level = 1, exp = 0, focus_percent = 90, mission_unlocked_tier = NULL,
-          final_exam_attempts = 0, final_exam_passed = false, reset_at = NOW()
+          final_exam_attempts = 0, final_exam_passed = false, active_final_exam_token = NULL, reset_at = NOW()
       WHERE id = ${character.id} AND user_id = ${userId}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, active_final_exam_token, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     `
     const row = updated.rows[0]
 
@@ -2385,7 +2432,7 @@ async function handleCompleteBuilding(req: VercelRequest, res: VercelResponse, u
           building_plot_id = COALESCE(building_plot_id, ${normalizedPlotId ?? null}),
           building_region_id = COALESCE(building_region_id, ${normalizedRegionId ?? null})
       WHERE id = ${character.id} AND user_id = ${userId}
-      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
+      RETURNING id, user_id, companion_type, stage, profession, custom_profession_label, level, exp, mission_unlocked_tier, focus_percent, final_exam_attempts, final_exam_passed, active_final_exam_token, reset_at, address, building_built_at, building_type, building_name, building_plot_id, building_region_id, workplace_label, created_at
     `
     const row = updated.rows[0]
     if (!row) {
