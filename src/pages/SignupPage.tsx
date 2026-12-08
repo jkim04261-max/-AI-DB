@@ -3,9 +3,10 @@ import { useNavigate, Link } from 'react-router-dom'
 import { Sparkles } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import PasswordInput from '../components/PasswordInput'
+import NaverLoginButton from '../components/NaverLoginButton'
 
 export default function SignupPage() {
-  const { signup } = useAuth()
+  const { signup, naverLoginEnabled } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -158,6 +159,17 @@ export default function SignupPage() {
           {submitting ? '가입 중...' : '회원가입'}
         </button>
       </form>
+
+      {naverLoginEnabled && (
+        <div className="flex w-full flex-col gap-3">
+          <div className="flex items-center gap-2 text-xs text-slate-300">
+            <span className="h-px flex-1 bg-slate-200" />
+            또는
+            <span className="h-px flex-1 bg-slate-200" />
+          </div>
+          <NaverLoginButton />
+        </div>
+      )}
 
       <p className="text-sm text-slate-500">
         이미 계정이 있으신가요?{' '}

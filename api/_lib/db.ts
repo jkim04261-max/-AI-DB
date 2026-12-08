@@ -148,6 +148,45 @@ export function ensureAuthRateLimitTable() {
   return authRateLimitTableReady
 }
 
+let userIdentitiesTableReady: Promise<unknown> | null = null
+
+// 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 6번
+// "Neon 데이터베이스 및 회원 연동"): 소셜 로그인 식별자를 users 테이블에
+// 컬럼으로 섞지 않고 별도 테이블로 분리한다 — docs/SOCIAL_LOGIN_EXPANSION_PLAN.md
+// 에서 미리 설계해 둔 구조 그대로다. 한 users 행에 provider별로 여러 행이
+// 붙을 수 있고(예: 이메일 가입 계정에 나중에 naver를 "연결"), users 테이블
+// 자체의 기존 쿼리/스키마는 전혀 건드리지 않아 기존 이메일 로그인·
+// 회원가입·비밀번호 재설정에 영향이 없다. (provider, provider_user_id)
+// 조합에 UNIQUE를 걸어 같은 네이버 계정으로 중복 회원이 생기는 것을
+// DB 레벨에서 막는다.
+export function ensureUserIdentitiesTable() {
+  if (!userIdentitiesTableReady) {
+    userIdentitiesTableReady = (async () => {
+      await ensureUsersTable()
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS user_identities (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL CHECK (provider IN ('naver')),
+          provider_user_id TEXT NOT NULL,
+          email TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          last_login_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (provider, provider_user_id)
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS user_identities_user_id_idx ON user_identities (user_id)
+      `
+    })().catch((err) => {
+      userIdentitiesTableReady = null
+      throw err
+    })
+  }
+  return userIdentitiesTableReady
+}
+
 let conversationsTablesReady: Promise<unknown> | null = null
 
 export function ensureConversationsTables() {
@@ -766,6 +805,16 @@ export interface UserRow {
   created_at: string
   token_version: number
   email_verified: boolean
+}
+
+export interface UserIdentityRow {
+  id: number
+  user_id: number
+  provider: 'naver'
+  provider_user_id: string
+  email: string | null
+  created_at: string
+  last_login_at: string
 }
 
 export interface PasswordResetTokenRow {

@@ -1,15 +1,50 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import bcrypt from 'bcryptjs'
-import { ensureUsersTable, sql, type UserRow } from '../_lib/db'
-import { signSession, buildSessionCookie } from '../_lib/auth'
+import { ensureUsersTable, ensureUserIdentitiesTable, sql, type UserRow, type UserIdentityRow } from '../_lib/db'
+import {
+  signSession,
+  buildSessionCookie,
+  buildOAuthStateCookie,
+  buildClearedOAuthStateCookie,
+  readOAuthStateCookie,
+  getSessionUser,
+} from '../_lib/auth'
 import { tooManyRecentHits, recordHit, clientIp } from '../_lib/rateLimit'
+import {
+  isNaverLoginConfigured,
+  buildNaverAuthorizeUrl,
+  exchangeNaverCodeForToken,
+  fetchNaverProfile,
+  NaverOAuthConfigError,
+  NaverOAuthError,
+} from '../_lib/naverOAuth'
+import { signNaverLinkToken, verifyNaverLinkToken } from '../_lib/naverLinkToken'
+import { issueAndSendVerificationToken } from './signup'
 
 const INVALID_CREDENTIALS = '이메일 또는 비밀번호가 올바르지 않아요.'
 // A pre-hashed dummy value so a lookup miss still pays the bcrypt cost,
 // keeping response timing close to the found-user path.
 const DUMMY_HASH = '$2a$10$C6UzMDM.H6dfI/f/IKcEeO0nsmXJcYPUiUEjSg8Fj5cSA6qJJa1cq'
 
+// 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동):
+// 기존 이메일 로그인(POST, 동작 없음)에 ?action=naver/naver-callback/
+// naver-link 3개를 더 다중화한다 — api/auth/signup.ts의 verify-email/
+// resend-verification과 완전히 같은 이유(Vercel Hobby 플랜 서버리스
+// 함수 12개 한도)다. 기존 POST /api/auth/login 호출(동작 없음)은
+// 전혀 바뀌지 않는다.
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const action = typeof req.query?.action === 'string' ? req.query.action : undefined
+
+  if (action === 'naver') return handleNaverStart(req, res)
+  if (action === 'naver-callback') return handleNaverCallback(req, res)
+  if (action === 'naver-link') return handleNaverLink(req, res)
+  if (action === 'naver-unlink') return handleNaverUnlink(req, res)
+
+  return handleEmailLogin(req, res)
+}
+
+async function handleEmailLogin(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' })
     return
@@ -65,5 +100,321 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     console.error('[api/auth/login] unexpected error', err)
     res.status(500).json({ error: '로그인 중 오류가 발생했어요.' })
+  }
+}
+
+// 지시서(5번 "로그인 요청" / "네이버 인증 페이지로 이동" / "암호학적으로
+// 안전한 무작위 state 생성"): 브라우저가 <a href="/api/auth/naver">로
+// 직접 이동해 오는 GET 요청 — 네이버 인증 화면으로 302 리다이렉트한다.
+async function handleNaverStart(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  if (!isNaverLoginConfigured()) {
+    // 지시서(4번 "환경변수가 누락된 경우 ... 네이버 로그인 기능만
+    // 안전하게 비활성화한다"): 프런트가 이미 버튼을 숨기므로 평소엔
+    // 이 경로에 올 일이 없지만, 직접 URL로 접근하는 경우를 대비한
+    // 방어적 처리다.
+    res.status(503).json({ error: '네이버 로그인을 사용할 수 없어요.' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`naver-start:${ip}`, 20, 10 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`naver-start:${ip}`)
+
+  const state = randomBytes(24).toString('base64url')
+  res.setHeader('Set-Cookie', buildOAuthStateCookie(state))
+  res.setHeader('Location', buildNaverAuthorizeUrl(state))
+  res.status(302).end()
+}
+
+function redirectToLogin(res: VercelResponse, query: string) {
+  res.setHeader('Set-Cookie', buildClearedOAuthStateCookie())
+  res.setHeader('Location', `/login?${query}`)
+  res.status(302).end()
+}
+
+// 지시서(5번 "Callback 처리"): 네이버가 사용자를 다시 돌려보내는 GET
+// 요청. 실패하는 모든 경로에서 state 쿠키를 지우고(일회성) 로그인
+// 화면으로 돌려보낸다 — 서버 내부 오류나 토큰 값을 쿼리 파라미터로
+// 노출하지 않는다(지시서 "로그인 실패 시 개인정보 및 서버 내부 오류
+// 노출 금지").
+async function handleNaverCallback(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`naver-callback:${ip}`, 30, 10 * 60 * 1000)) {
+    redirectToLogin(res, 'naverError=rate_limited')
+    return
+  }
+  await recordHit(`naver-callback:${ip}`)
+
+  const query = req.query ?? {}
+  const naverError = typeof query.error === 'string' ? query.error : undefined
+  const code = typeof query.code === 'string' ? query.code : undefined
+  const returnedState = typeof query.state === 'string' ? query.state : undefined
+  const cookieState = readOAuthStateCookie(req)
+
+  // 지시서("인증 취소 및 실패 시 한국어 안내"): 사용자가 네이버 동의
+  // 화면에서 "취소"를 누르면 네이버가 error 파라미터와 함께 돌려보낸다.
+  if (naverError) {
+    redirectToLogin(res, 'naverError=cancelled')
+    return
+  }
+
+  // 지시서("state 일치 여부 및 만료 여부 검증" / "CSRF 공격 방지"):
+  // 쿠키가 없다(만료/다른 브라우저)거나 값이 다르면 요청을 신뢰하지
+  // 않는다. 길이가 다른 문자열은 Buffer 생성 전에 걸러 timingSafeEqual
+  // 호출 자체가 던지지 않게 한다.
+  if (!returnedState || !cookieState || returnedState.length !== cookieState.length) {
+    redirectToLogin(res, 'naverError=invalid_state')
+    return
+  }
+  const statesMatch = timingSafeEqual(Buffer.from(returnedState), Buffer.from(cookieState))
+  if (!statesMatch) {
+    redirectToLogin(res, 'naverError=invalid_state')
+    return
+  }
+
+  if (!code) {
+    redirectToLogin(res, 'naverError=invalid_request')
+    return
+  }
+
+  try {
+    const accessToken = await exchangeNaverCodeForToken(code, returnedState)
+    const profile = await fetchNaverProfile(accessToken)
+
+    // 지시서(7번 "네이버가 제공하는 이메일 정보의 검증 보장 범위와 기존
+    // 누리AI 인증 정책을 확인한다 / 이메일 정보가 누락된 경우 기존
+    // Resend 이메일 인증 절차를 적용한다"): 이메일이 전혀 없으면 계정을
+    // 만들 유일한 연락 수단이 없다는 뜻이라, 여기서는 생성하지 않고
+        // 사용자에게 알린다(네이버 개발자센터에서 "연락처 이메일 주소" 동의
+    // 항목을 등록해 둔 상태라 평소엔 거의 발생하지 않는다).
+    if (!profile.email) {
+      redirectToLogin(res, 'naverError=no_email')
+      return
+    }
+    const email = profile.email
+
+    await ensureUsersTable()
+    await ensureUserIdentitiesTable()
+
+    const identityResult = await sql<Pick<UserIdentityRow, 'id' | 'user_id'>>`
+      SELECT id, user_id FROM user_identities WHERE provider = 'naver' AND provider_user_id = ${profile.id}
+    `
+    const existingIdentity = identityResult.rows[0]
+
+    if (existingIdentity) {
+      // 지시서("기존 네이버 회원 ... 기존 계정으로 로그인 / 기존 대화
+      // 기록, 포인트, AI 성장 정보 및 프로필 유지"): 이미 연결된
+      // 계정이므로 그대로 로그인만 시킨다 — users 행을 전혀 바꾸지
+      // 않으므로 기존 데이터는 손대지 않는다.
+      await sql`UPDATE user_identities SET last_login_at = now() WHERE id = ${existingIdentity.id}`
+
+      const userResult = await sql<Pick<UserRow, 'id' | 'email' | 'token_version' | 'email_verified'>>`
+        SELECT id, email, token_version, email_verified FROM users WHERE id = ${existingIdentity.user_id}
+      `
+      const user = userResult.rows[0]
+      if (!user) {
+        // 계정이 그 사이 삭제된 경우(회원탈퇴) — user_identities는 ON
+        // DELETE CASCADE로 같이 지워지므로 이론상 거의 발생하지 않지만,
+        // 방어적으로 처리한다.
+        redirectToLogin(res, 'naverError=failed')
+        return
+      }
+
+      const token = signSession({ sub: user.id, email: user.email, tokenVersion: user.token_version })
+      res.setHeader('Set-Cookie', [buildSessionCookie(token), buildClearedOAuthStateCookie()])
+      res.setHeader('Location', '/')
+      res.status(302).end()
+      return
+    }
+
+    const existingEmailUser = await sql<Pick<UserRow, 'id'>>`
+      SELECT id FROM users WHERE email = ${email}
+    `
+    if (existingEmailUser.rows[0]) {
+      // 지시서("기존 이메일 계정과 이메일이 동일한 경우 ... 이메일
+      // 주소가 같다는 이유만으로 기존 계정을 자동 연결하거나 병합하지
+      // 않는다 / 기존 이메일 계정에 로그인하거나 안전한 추가 본인확인
+      // 절차를 완료한 후 네이버 계정을 연결하도록 구현한다"): 자동
+      // 로그인시키지 않고, 비밀번호 확인이 필요한 연결 화면으로
+      // 보낸다. linkToken 안에는 비밀번호나 세션 정보가 전혀 없다.
+      const linkToken = signNaverLinkToken({ providerUserId: profile.id, email })
+      redirectToLogin(res, `naverLinkToken=${encodeURIComponent(linkToken)}`)
+      return
+    }
+
+    // 지시서("신규 네이버 회원 ... 네이버 고유 식별자로 신규 회원 확인
+    // / 이메일 수집 및 유효성 확인 / 기존 신규 회원의 포인트 및 기본
+    // 권한 정책 적용 / 정상적인 로그인 세션 생성"): 완전히 새 계정을
+    // 만든다. 비밀번호는 사용자가 알 필요가 없는(네이버로만 로그인하는)
+    // 무작위 값을 해시해 저장한다 — users.password_hash가 NOT NULL이라
+    // 컬럼 자체를 비워둘 수 없고, 이 값을 추측해 이메일/비밀번호 로그인
+        // 경로로 들어오는 것도 사실상 불가능하다(32바이트 난수).
+    const randomPassword = randomBytes(32).toString('hex')
+    const passwordHash = await bcrypt.hash(randomPassword, 10)
+
+    // 지시서(7번 "이메일 인증 완료 상태를 무조건 부여하지 않는다"):
+    // 반드시 ${}로 바인드해야 한다 — SQL 템플릿 리터럴 안에 맨 false를
+    // 그대로 적으면 태그드 템플릿의 값 배열(values)에 포함되지 않아,
+    // 과거 api/auth/signup.ts에서 겪은 것과 같은 버그(마이그레이션
+    // 전이라 이 값이 조용히 무시되는 문제)가 재발한다.
+    const notYetVerified = false
+    let newUser: Pick<UserRow, 'id' | 'email' | 'token_version'>
+    try {
+      const inserted = await sql<Pick<UserRow, 'id' | 'email' | 'token_version'>>`
+        INSERT INTO users (email, password_hash, email_verified)
+        VALUES (${email}, ${passwordHash}, ${notYetVerified})
+        RETURNING id, email, token_version
+      `
+      newUser = inserted.rows[0]
+    } catch (err) {
+      // 동시에 같은 이메일로 가입이 들어온 극히 드문 경쟁 상태(users.email
+      // UNIQUE 제약 위반) — 다시 조회해 이미 생긴 계정으로 연결 흐름을
+      // 이어간다.
+      const retry = await sql<Pick<UserRow, 'id'>>`SELECT id FROM users WHERE email = ${email}`
+      if (!retry.rows[0]) throw err
+      const linkToken = signNaverLinkToken({ providerUserId: profile.id, email })
+      redirectToLogin(res, `naverLinkToken=${encodeURIComponent(linkToken)}`)
+      return
+    }
+
+    await sql`
+      INSERT INTO user_identities (user_id, provider, provider_user_id, email)
+      VALUES (${newUser.id}, 'naver', ${profile.id}, ${email})
+      ON CONFLICT (provider, provider_user_id) DO NOTHING
+    `
+
+    // 지시서(7번 "네이버 로그인에 성공했다는 이유만으로 이메일 인증
+    // 완료 상태를 무조건 부여하지 않는다 / 검증 근거가 충분하지 않은
+    // 경우 기존 Resend 이메일 인증 절차를 적용한다"): 신규 가입과
+    // 똑같이 Resend 인증 메일을 보낸다 — email_verified는 그 메일의
+    // 링크를 눌러야만 true가 된다(api/auth/signup.ts의 handleSignup과
+    // 완전히 같은 정책).
+    await issueAndSendVerificationToken(req, newUser.id, newUser.email)
+
+    const token = signSession({ sub: newUser.id, email: newUser.email, tokenVersion: newUser.token_version })
+    res.setHeader('Set-Cookie', [buildSessionCookie(token), buildClearedOAuthStateCookie()])
+    res.setHeader('Location', '/')
+    res.status(302).end()
+  } catch (err) {
+    if (err instanceof NaverOAuthConfigError) {
+      redirectToLogin(res, 'naverError=not_configured')
+      return
+    }
+    if (err instanceof NaverOAuthError) {
+      console.error('[api/auth/login:naver-callback] naver oauth error', err.message)
+      redirectToLogin(res, 'naverError=failed')
+      return
+    }
+    if (err instanceof Error && err.message === 'AUTH_SECRET_MISSING') {
+      console.error('[api/auth/login:naver-callback] AUTH_SECRET is not configured')
+      redirectToLogin(res, 'naverError=failed')
+      return
+    }
+    console.error('[api/auth/login:naver-callback] unexpected error', err)
+    redirectToLogin(res, 'naverError=failed')
+  }
+}
+
+// 지시서("기존 이메일 계정에 로그인하거나 안전한 추가 본인확인 절차를
+// 완료한 후 네이버 계정을 연결하도록 구현한다"): linkToken(발급 당시의
+// 네이버 고유 식별자+이메일을 서명해 담은 10분짜리 토큰)과 그 계정의
+// 실제 비밀번호를 함께 받아야만 연결을 완료한다 — 이메일이 같다는
+// 사실만으로는 절대 연결되지 않는다.
+async function handleNaverLink(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`naver-link:${ip}`, 10, 15 * 60 * 1000)) {
+    res.status(429).json({ error: '너무 많은 시도가 있었어요. 잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`naver-link:${ip}`)
+
+  const { token, password } = (req.body ?? {}) as { token?: unknown; password?: unknown }
+  if (typeof password !== 'string') {
+    res.status(400).json({ error: '비밀번호를 입력해주세요.' })
+    return
+  }
+
+  const payload = verifyNaverLinkToken(token)
+  if (!payload) {
+    res.status(400).json({ error: '연결 요청이 만료됐어요. 네이버 로그인을 다시 시도해주세요.' })
+    return
+  }
+
+  try {
+    await ensureUsersTable()
+    await ensureUserIdentitiesTable()
+
+    const result = await sql<UserRow>`
+      SELECT id, email, password_hash, token_version, email_verified FROM users WHERE email = ${payload.email}
+    `
+    const user = result.rows[0]
+    const valid = await bcrypt.compare(password, user?.password_hash ?? DUMMY_HASH)
+    if (!user || !valid) {
+      res.status(401).json({ error: INVALID_CREDENTIALS })
+      return
+    }
+
+    await sql`
+      INSERT INTO user_identities (user_id, provider, provider_user_id, email)
+      VALUES (${user.id}, 'naver', ${payload.providerUserId}, ${payload.email})
+      ON CONFLICT (provider, provider_user_id) DO UPDATE SET last_login_at = now()
+    `
+
+    const sessionToken = signSession({ sub: user.id, email: user.email, tokenVersion: user.token_version })
+    res.setHeader('Set-Cookie', buildSessionCookie(sessionToken))
+    res.status(200).json({ user: { id: user.id, email: user.email, emailVerified: user.email_verified } })
+  } catch (err) {
+    if (err instanceof Error && err.message === 'AUTH_SECRET_MISSING') {
+      console.error('[api/auth/login:naver-link] AUTH_SECRET is not configured')
+      res.status(500).json({ error: '서버에 AUTH_SECRET이 설정되지 않았어요.' })
+      return
+    }
+    console.error('[api/auth/login:naver-link] unexpected error', err)
+    res.status(500).json({ error: '계정 연결 중 오류가 발생했어요.' })
+  }
+}
+
+// 지시서(8번 "네이버 계정 연결 해제 ... 필요한 개인정보 삭제·토큰 철회
+// 정책 반영"): access/refresh token은 애초에 저장하지 않으므로(지시서
+// "불필요한 토큰 저장 금지") 철회할 토큰이 없다 — 이 핸들러가 지우는
+// user_identities 행 하나가 유일하게 남아있던 네이버 연결 정보다. 계정
+// 자체(이메일·대화·AI 키우기 등)는 전혀 건드리지 않는다.
+async function handleNaverUnlink(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const session = await getSessionUser(req)
+  if (!session) {
+    res.status(401).json({ error: '로그인이 필요해요.' })
+    return
+  }
+
+  try {
+    await ensureUserIdentitiesTable()
+    await sql`DELETE FROM user_identities WHERE user_id = ${session.sub} AND provider = 'naver'`
+    res.status(200).json({ unlinked: true })
+  } catch (err) {
+    console.error('[api/auth/login:naver-unlink] unexpected error', err)
+    res.status(500).json({ error: '연결 해제 중 오류가 발생했어요.' })
   }
 }

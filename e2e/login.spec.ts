@@ -226,3 +226,103 @@ test.describe('email verification banner on MyPage', () => {
     await expect(page.getByText('이메일 미인증')).toHaveCount(0)
   })
 })
+
+// 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 10번
+// 필수 테스트 5~6번 "네이버 로그인 버튼 정상 표시" / "네이버 OAuth 인증
+// 페이지 이동"): 실제 네이버 인증 서버로는 나가지 않지만(이 e2e 스위트
+// 전체의 원칙 — e2e/README.md 참고), 버튼이 올바른 조건에서만 보이고
+// 클릭 시 서버가 내려주는 시작 경로(/api/auth/naver)로 실제 이동을
+// 시도하는지는 확인할 수 있다.
+test.describe('네이버 간편 로그인 버튼', () => {
+  test('환경변수가 설정돼 있으면(naverLoginEnabled:true) 로그인·회원가입 화면에 네이버 버튼이 보인다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true })
+
+    await page.goto('/login')
+    await expect(page.getByRole('button', { name: '네이버로 시작하기' })).toBeVisible()
+
+    await page.goto('/signup')
+    await expect(page.getByRole('button', { name: '네이버로 시작하기' })).toBeVisible()
+  })
+
+  test('환경변수가 없으면(naverLoginEnabled:false) 네이버 버튼이 보이지 않고 기존 이메일 로그인만 보인다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: false })
+
+    await page.goto('/login')
+    await expect(page.getByPlaceholder('이메일')).toBeVisible()
+    await expect(page.getByRole('button', { name: '네이버로 시작하기' })).toHaveCount(0)
+  })
+
+  test('네이버 버튼을 누르면 /api/auth/naver로 이동을 시도한다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true })
+    // 실제 네이버 서버로 나가는 302 리다이렉트까지는 흉내 내지 않는다 —
+    // window.location.href로 이 경로에 실제 이동을 시도하는지만
+    // 확인한다(클릭 즉시 최상위 탐색이 시작되므로, 응답은 즉시 내려준다
+    // — 버튼 자체의 "중복 클릭 방지"는 컴포넌트 단위에서 로딩 상태를
+    // true로 바꾸는 즉시 disabled가 되는 동기 로직이라 별도 e2e 없이도
+    // src/components/NaverLoginButton.tsx 코드로 보장된다).
+    let requested = false
+    await page.route('**/api/auth/naver', async (route) => {
+      requested = true
+      await route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' })
+    })
+
+    await page.goto('/login')
+    await page.getByRole('button', { name: '네이버로 시작하기' }).click()
+    await page.waitForURL('**/api/auth/naver')
+    expect(requested).toBe(true)
+  })
+})
+
+// 지시서(6번 "기존 이메일 계정과 이메일이 동일한 경우 ... 자동으로
+// 연결·병합하지 않는다 / 안전한 추가 본인확인 절차를 완료한 후 네이버
+// 계정을 연결"): 네이버 콜백이 naverLinkToken을 들고 돌려보냈을 때
+// 로그인 화면이 보여주는 "비밀번호 확인 후 연결" 전용 화면.
+test.describe('네이버 계정 연결 확인 화면', () => {
+  test('naverLinkToken으로 돌아오면 일반 로그인 폼 대신 비밀번호 확인 화면을 보여주고, 성공 시 홈으로 이동한다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true })
+    let linkedWithToken: string | undefined
+    await page.route('**/api/auth/naver/link', async (route) => {
+      const body = route.request().postDataJSON() as { token?: string; password?: string }
+      linkedWithToken = body.token
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: { id: 1, email: 'existing@naver.com', emailVerified: true } }),
+      })
+    })
+    await page.route('**/api/auth/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: { id: 1, email: 'existing@naver.com', emailVerified: true }, naverLoginEnabled: true }),
+      })
+    })
+    await page.route('**/api/conversations', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversations: [] }) })
+    })
+    await mockEmptyCharacters(page)
+
+    await page.goto('/login?naverLinkToken=fake-link-token')
+
+    await expect(page.getByText('네이버 계정 연결')).toBeVisible()
+    await expect(page.getByPlaceholder('이메일')).toHaveCount(0)
+    await page.getByPlaceholder('기존 계정 비밀번호').fill('correct-password')
+    await page.getByRole('button', { name: '비밀번호 확인하고 연결하기' }).click()
+
+    await expect(page).toHaveURL('/')
+    expect(linkedWithToken).toBe('fake-link-token')
+  })
+
+  test('naverError 코드가 붙어 돌아오면 한국어 안내 문구를 보여준다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true })
+
+    await page.goto('/login?naverError=cancelled')
+
+    await expect(page.getByText('네이버 로그인을 취소했어요.')).toBeVisible()
+  })
+})

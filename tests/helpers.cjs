@@ -15,6 +15,11 @@ function mockRes() {
       this.headers[k] = v
       return this
     },
+    // 네이버 OAuth 리다이렉트(302 + Location 헤더, 바디 없음)처럼
+    // res.status(302).end()로 끝나는 핸들러를 위한 최소 구현.
+    end() {
+      return this
+    },
   }
 }
 

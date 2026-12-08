@@ -29,7 +29,11 @@ function buildVerifyUrl(req: VercelRequest, rawToken: string): string {
   return `${proto}://${host}/verify-email?token=${rawToken}`
 }
 
-async function issueAndSendVerificationToken(req: VercelRequest, userId: number, email: string): Promise<boolean> {
+// api/auth/login.ts의 네이버 OAuth 신규 가입 분기(?action=naver-callback)
+// 에서도 그대로 재사용한다 — "이메일 소유권 인증은 항상 같은 Resend
+// 절차를 탄다"는 원칙을 지키기 위해(네이버 로그인 성공 자체를 이메일
+// 인증으로 자동 인정하지 않는다).
+export async function issueAndSendVerificationToken(req: VercelRequest, userId: number, email: string): Promise<boolean> {
   const rawToken = randomBytes(32).toString('hex')
   const tokenHash = hashToken(rawToken)
   const expiresAt = new Date(Date.now() + VERIFY_TOKEN_TTL_MS)
