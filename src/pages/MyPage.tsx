@@ -12,7 +12,7 @@ const COMPANION_LABEL = { nuri: '누리', duri: '두리' } as const
 const STAGE_LABEL = { child: '어린이', adult: '성인' } as const
 
 export default function MyPage() {
-  const { user, loading, logout, deleteAccount, resendVerificationEmail, unlinkNaverAccount } = useAuth()
+  const { user, loading, logout, deleteAccount, resendVerificationEmail, unlinkNaverAccount, unlinkKakaoAccount } = useAuth()
   const { chats } = useChats()
   const { characters } = useGrowth()
   const navigate = useNavigate()
@@ -27,6 +27,9 @@ export default function MyPage() {
   // 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 8번).
   const [unlinking, setUnlinking] = useState(false)
   const [unlinkMessage, setUnlinkMessage] = useState<string | null>(null)
+  // 지시서(누리AI 카카오 소셜 로그인 연동).
+  const [unlinkingKakao, setUnlinkingKakao] = useState(false)
+  const [unlinkKakaoMessage, setUnlinkKakaoMessage] = useState<string | null>(null)
 
   const handleResendVerification = async () => {
     setResending(true)
@@ -51,6 +54,19 @@ export default function MyPage() {
       setUnlinkMessage(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했어요.')
     } finally {
       setUnlinking(false)
+    }
+  }
+
+  const handleUnlinkKakao = async () => {
+    setUnlinkingKakao(true)
+    setUnlinkKakaoMessage(null)
+    try {
+      await unlinkKakaoAccount()
+      setUnlinkKakaoMessage('카카오 계정 연결을 해제했어요.')
+    } catch (err) {
+      setUnlinkKakaoMessage(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했어요.')
+    } finally {
+      setUnlinkingKakao(false)
     }
   }
 
@@ -158,6 +174,22 @@ export default function MyPage() {
             </div>
           )}
           {unlinkMessage && <p className="mt-1 text-xs text-slate-500">{unlinkMessage}</p>}
+          {user.kakaoLinked && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-700">
+                카카오 계정 연결됨
+              </span>
+              <button
+                type="button"
+                onClick={handleUnlinkKakao}
+                disabled={unlinkingKakao}
+                className="text-xs font-semibold text-slate-500 hover:underline disabled:opacity-60"
+              >
+                {unlinkingKakao ? '해제 중...' : '연결 해제'}
+              </button>
+            </div>
+          )}
+          {unlinkKakaoMessage && <p className="mt-1 text-xs text-slate-500">{unlinkKakaoMessage}</p>}
         </div>
       </div>
 

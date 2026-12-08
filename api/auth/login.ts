@@ -11,6 +11,12 @@ import {
   buildNaverLinkTokenCookie,
   buildClearedNaverLinkTokenCookie,
   readNaverLinkTokenCookie,
+  buildKakaoOAuthStateCookie,
+  buildClearedKakaoOAuthStateCookie,
+  readKakaoOAuthStateCookie,
+  buildKakaoLinkTokenCookie,
+  buildClearedKakaoLinkTokenCookie,
+  readKakaoLinkTokenCookie,
   getSessionUser,
 } from '../_lib/auth'
 import { tooManyRecentHits, recordHit, clientIp } from '../_lib/rateLimit'
@@ -29,6 +35,21 @@ import {
   deleteUnusedNaverLinkToken,
   NaverLinkTokenAlreadyUsedError,
 } from '../_lib/naverLinkToken'
+import {
+  isKakaoLoginConfigured,
+  buildKakaoAuthorizeUrl,
+  exchangeKakaoCodeForToken,
+  fetchKakaoProfile,
+  KakaoOAuthConfigError,
+  KakaoOAuthError,
+} from '../_lib/kakaoOAuth'
+import {
+  issueKakaoLinkToken,
+  peekKakaoLinkToken,
+  claimKakaoLinkTokenAndLink,
+  deleteUnusedKakaoLinkToken,
+  KakaoLinkTokenAlreadyUsedError,
+} from '../_lib/kakaoLinkToken'
 import { issueAndSendVerificationToken } from '../_lib/emailVerificationToken'
 
 const INVALID_CREDENTIALS = '이메일 또는 비밀번호가 올바르지 않아요.'
@@ -50,6 +71,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (action === 'naver-link') return handleNaverLink(req, res)
   if (action === 'naver-link-cancel') return handleNaverLinkCancel(req, res)
   if (action === 'naver-unlink') return handleNaverUnlink(req, res)
+  if (action === 'kakao') return handleKakaoStart(req, res)
+  if (action === 'kakao-callback') return handleKakaoCallback(req, res)
+  if (action === 'kakao-link') return handleKakaoLink(req, res)
+  if (action === 'kakao-link-cancel') return handleKakaoLinkCancel(req, res)
+  if (action === 'kakao-unlink') return handleKakaoUnlink(req, res)
 
   return handleEmailLogin(req, res)
 }
@@ -478,6 +504,360 @@ async function handleNaverUnlink(req: VercelRequest, res: VercelResponse) {
     res.status(200).json({ unlinked: true })
   } catch (err) {
     console.error('[api/auth/login:naver-unlink] unexpected error', err)
+    res.status(500).json({ error: '연결 해제 중 오류가 발생했어요.' })
+  }
+}
+
+// 지시서(누리AI 카카오 소셜 로그인 연동 3번 "카카오 OAuth 인증 및 콜백
+// 처리"): handleNaverStart와 완전히 같은 구조 — 별도 쿠키(카카오 전용
+// state)·별도 레이트리밋 키를 쓴다는 점만 다르다.
+async function handleKakaoStart(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  if (!isKakaoLoginConfigured()) {
+    // 지시서(4번 "환경변수가 누락된 경우 ... 카카오 로그인 기능만
+    // 안전하게 비활성화한다"): 프런트가 이미 버튼을 숨기므로 평소엔
+    // 이 경로에 올 일이 없지만, 직접 URL로 접근하는 경우를 대비한
+    // 방어적 처리다.
+    res.status(503).json({ error: '카카오 로그인을 사용할 수 없어요.' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`kakao-start:${ip}`, 20, 10 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`kakao-start:${ip}`)
+
+  const state = randomBytes(24).toString('base64url')
+  res.setHeader('Set-Cookie', buildKakaoOAuthStateCookie(state))
+  res.setHeader('Location', buildKakaoAuthorizeUrl(state))
+  res.status(302).end()
+}
+
+function redirectToLoginWithKakaoError(res: VercelResponse, query: string) {
+  res.setHeader('Set-Cookie', buildClearedKakaoOAuthStateCookie())
+  res.setHeader('Location', `/login?${query}`)
+  res.status(302).end()
+}
+
+// 지시서(PR #180/#181에서 검증된 네이버 쪽 설계를 그대로 따름 — "URL
+// 주소창 토큰 노출 방지"): 연결 확인이 필요할 때만 쓰는 변형. 토큰
+// 원문을 쿼리 문자열에 싣지 않고 HttpOnly 쿠키로만 전달한다. 쿼리는
+// 토큰이 없다는 뜻의 플래그(`kakaoLink=1`)뿐이다.
+function redirectToKakaoLinkConfirmation(res: VercelResponse, rawLinkToken: string) {
+  res.setHeader('Set-Cookie', [buildClearedKakaoOAuthStateCookie(), buildKakaoLinkTokenCookie(rawLinkToken)])
+  res.setHeader('Location', '/login?kakaoLink=1')
+  res.status(302).end()
+}
+
+// 지시서(3번 "카카오 OAuth 인증 및 콜백 처리"): handleNaverCallback과
+// 완전히 같은 3갈래 분기(기존 연결된 계정 / 이메일이 같은 기존 이메일
+// 계정 / 완전 신규 계정)를 그대로 따른다 — 코드/데이터 구조는 전혀
+// 공유하지 않지만(지시서 "기존 정상 작동 코드를 보호") 정책은 동일해야
+// 하므로 의도적으로 같은 순서다.
+async function handleKakaoCallback(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`kakao-callback:${ip}`, 30, 10 * 60 * 1000)) {
+    redirectToLoginWithKakaoError(res, 'kakaoError=rate_limited')
+    return
+  }
+  await recordHit(`kakao-callback:${ip}`)
+
+  const query = req.query ?? {}
+  const kakaoError = typeof query.error === 'string' ? query.error : undefined
+  const code = typeof query.code === 'string' ? query.code : undefined
+  const returnedState = typeof query.state === 'string' ? query.state : undefined
+  const cookieState = readKakaoOAuthStateCookie(req)
+
+  // 지시서("인증 취소 및 실패 시 한국어 안내"): 사용자가 카카오 동의
+  // 화면에서 "취소"를 누르면 카카오가 error=access_denied와 함께
+  // 돌려보낸다.
+  if (kakaoError) {
+    redirectToLoginWithKakaoError(res, 'kakaoError=cancelled')
+    return
+  }
+
+  // 지시서("OAuth state 검증"): 쿠키가 없다(만료/다른 브라우저)거나
+  // 값이 다르면 요청을 신뢰하지 않는다 — 네이버 콜백과 동일한
+  // double-submit 검증.
+  if (!returnedState || !cookieState || returnedState.length !== cookieState.length) {
+    redirectToLoginWithKakaoError(res, 'kakaoError=invalid_state')
+    return
+  }
+  const statesMatch = timingSafeEqual(Buffer.from(returnedState), Buffer.from(cookieState))
+  if (!statesMatch) {
+    redirectToLoginWithKakaoError(res, 'kakaoError=invalid_state')
+    return
+  }
+
+  if (!code) {
+    redirectToLoginWithKakaoError(res, 'kakaoError=invalid_request')
+    return
+  }
+
+  try {
+    const accessToken = await exchangeKakaoCodeForToken(code)
+    const profile = await fetchKakaoProfile(accessToken)
+
+    // 지시서(8번 "닉네임과 프로필 사진은 선택 동의이므로 미제공 시에도
+    // 오류가 발생하지 않도록 처리"): fetchKakaoProfile은 애초에 닉네임/
+    // 프로필 사진을 읽지도 않으므로 이 분기는 이메일에만 해당한다 —
+    // 이메일이 없으면 계정을 만들 유일한 연락 수단이 없다는 뜻이라
+    // 네이버와 동일하게 생성하지 않고 사용자에게 알린다.
+    if (!profile.email) {
+      redirectToLoginWithKakaoError(res, 'kakaoError=no_email')
+      return
+    }
+    const email = profile.email
+
+    await ensureUsersTable()
+    await ensureUserIdentitiesTable()
+
+    const identityResult = await sql<Pick<UserIdentityRow, 'id' | 'user_id'>>`
+      SELECT id, user_id FROM user_identities WHERE provider = 'kakao' AND provider_user_id = ${profile.id}
+    `
+    const existingIdentity = identityResult.rows[0]
+
+    if (existingIdentity) {
+      // 지시서("기존 회원의 ... 중복 가입 방지, 안전한 계정 연동, 회원
+      // 정보 및 AI 성장 데이터 보존"): 이미 연결된 계정이므로 그대로
+      // 로그인만 시킨다 — users 행을 전혀 바꾸지 않으므로 기존 데이터는
+      // 손대지 않는다.
+      await sql`UPDATE user_identities SET last_login_at = now() WHERE id = ${existingIdentity.id}`
+
+      const userResult = await sql<Pick<UserRow, 'id' | 'email' | 'token_version' | 'email_verified'>>`
+        SELECT id, email, token_version, email_verified FROM users WHERE id = ${existingIdentity.user_id}
+      `
+      const user = userResult.rows[0]
+      if (!user) {
+        // 계정이 그 사이 삭제된 경우(회원탈퇴) — user_identities는 ON
+        // DELETE CASCADE로 같이 지워지므로 이론상 거의 발생하지 않지만,
+        // 방어적으로 처리한다.
+        redirectToLoginWithKakaoError(res, 'kakaoError=failed')
+        return
+      }
+
+      const token = signSession({ sub: user.id, email: user.email, tokenVersion: user.token_version })
+      res.setHeader('Set-Cookie', [buildSessionCookie(token), buildClearedKakaoOAuthStateCookie()])
+      res.setHeader('Location', '/')
+      res.status(302).end()
+      return
+    }
+
+    const existingEmailUser = await sql<Pick<UserRow, 'id'>>`
+      SELECT id FROM users WHERE email = ${email}
+    `
+    if (existingEmailUser.rows[0]) {
+      // 지시서(6번 "기존 회원의 ... 안전한 계정 연동"): 이메일이 같다는
+      // 이유만으로 자동 연결·병합하지 않는다 — 비밀번호 확인이 필요한
+      // 연결 화면으로 보낸다.
+      const rawLinkToken = await issueKakaoLinkToken(profile.id, email)
+      redirectToKakaoLinkConfirmation(res, rawLinkToken)
+      return
+    }
+
+    // 지시서("기존 회원의 중복 가입 방지"): 완전히 새 계정을 만든다.
+    // 비밀번호는 사용자가 알 필요가 없는(카카오로만 로그인하는) 무작위
+    // 값을 해시해 저장한다 — users.password_hash가 NOT NULL이라 컬럼
+    // 자체를 비워둘 수 없고, 이 값을 추측해 이메일/비밀번호 로그인
+    // 경로로 들어오는 것도 사실상 불가능하다(32바이트 난수).
+    const randomPassword = randomBytes(32).toString('hex')
+    const passwordHash = await bcrypt.hash(randomPassword, 10)
+
+    const notYetVerified = false
+    let newUser: Pick<UserRow, 'id' | 'email' | 'token_version'>
+    try {
+      const inserted = await sql<Pick<UserRow, 'id' | 'email' | 'token_version'>>`
+        INSERT INTO users (email, password_hash, email_verified)
+        VALUES (${email}, ${passwordHash}, ${notYetVerified})
+        RETURNING id, email, token_version
+      `
+      newUser = inserted.rows[0]
+    } catch (err) {
+      // 동시에 같은 이메일로 가입이 들어온 극히 드문 경쟁 상태(users.email
+      // UNIQUE 제약 위반) — 다시 조회해 이미 생긴 계정으로 연결 흐름을
+      // 이어간다.
+      const retry = await sql<Pick<UserRow, 'id'>>`SELECT id FROM users WHERE email = ${email}`
+      if (!retry.rows[0]) throw err
+      const rawLinkToken = await issueKakaoLinkToken(profile.id, email)
+      redirectToKakaoLinkConfirmation(res, rawLinkToken)
+      return
+    }
+
+    await sql`
+      INSERT INTO user_identities (user_id, provider, provider_user_id, email)
+      VALUES (${newUser.id}, 'kakao', ${profile.id}, ${email})
+      ON CONFLICT (provider, provider_user_id) DO NOTHING
+    `
+
+    // 지시서(7번 "카카오 로그인에 성공했다는 이유만으로 이메일 인증
+    // 완료 상태를 무조건 부여하지 않는다"는 네이버 쪽 정책과 동일한
+    // 원칙을 그대로 적용): 신규 가입과 똑같이 Resend 인증 메일을
+    // 보낸다 — email_verified는 그 메일의 링크를 눌러야만 true가 된다.
+    await issueAndSendVerificationToken(req, newUser.id, newUser.email)
+
+    const token = signSession({ sub: newUser.id, email: newUser.email, tokenVersion: newUser.token_version })
+    res.setHeader('Set-Cookie', [buildSessionCookie(token), buildClearedKakaoOAuthStateCookie()])
+    res.setHeader('Location', '/')
+    res.status(302).end()
+  } catch (err) {
+    if (err instanceof KakaoOAuthConfigError) {
+      redirectToLoginWithKakaoError(res, 'kakaoError=not_configured')
+      return
+    }
+    if (err instanceof KakaoOAuthError) {
+      console.error('[api/auth/login:kakao-callback] kakao oauth error', err.message)
+      redirectToLoginWithKakaoError(res, 'kakaoError=failed')
+      return
+    }
+    if (err instanceof Error && err.message === 'AUTH_SECRET_MISSING') {
+      console.error('[api/auth/login:kakao-callback] AUTH_SECRET is not configured')
+      redirectToLoginWithKakaoError(res, 'kakaoError=failed')
+      return
+    }
+    console.error('[api/auth/login:kakao-callback] unexpected error', err)
+    redirectToLoginWithKakaoError(res, 'kakaoError=failed')
+  }
+}
+
+// 지시서(7번 "인증정보 노출 방지"): kakaoLinkToken 원문은 요청 바디로
+// 받지 않는다 — HttpOnly 쿠키에서만 읽는다. 비밀번호 확인 전에는
+// 토큰을 "소비"하지 않아(peekKakaoLinkToken), 틀린 비밀번호를
+// 입력해도 다시 시도할 수 있다. 실제 소비(1회성 보장)는
+// claimKakaoLinkTokenAndLink가 user_identities 연결과 한 트랜잭션으로
+// 처리한다.
+async function handleKakaoLink(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`kakao-link:${ip}`, 10, 15 * 60 * 1000)) {
+    res.status(429).json({ error: '너무 많은 시도가 있었어요. 잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`kakao-link:${ip}`)
+
+  const { password } = (req.body ?? {}) as { password?: unknown }
+  if (typeof password !== 'string') {
+    res.status(400).json({ error: '비밀번호를 입력해주세요.' })
+    return
+  }
+
+  const rawToken = readKakaoLinkTokenCookie(req)
+  if (!rawToken) {
+    res.status(400).json({ error: '연결 요청이 만료됐어요. 카카오 로그인을 다시 시도해주세요.' })
+    return
+  }
+
+  try {
+    await ensureUsersTable()
+    await ensureUserIdentitiesTable()
+
+    const payload = await peekKakaoLinkToken(rawToken)
+    if (!payload) {
+      res.setHeader('Set-Cookie', buildClearedKakaoLinkTokenCookie())
+      res.status(400).json({ error: '연결 요청이 만료됐거나 이미 사용됐어요. 카카오 로그인을 다시 시도해주세요.' })
+      return
+    }
+
+    const result = await sql<UserRow>`
+      SELECT id, email, password_hash, token_version, email_verified FROM users WHERE email = ${payload.email}
+    `
+    const user = result.rows[0]
+    const valid = await bcrypt.compare(password, user?.password_hash ?? DUMMY_HASH)
+    if (!user || !valid) {
+      // 비밀번호가 틀렸을 뿐이다 — 토큰은 아직 소비되지 않았으므로 쿠키를
+      // 그대로 두어 다시 시도할 수 있게 한다.
+      res.status(401).json({ error: INVALID_CREDENTIALS })
+      return
+    }
+
+    await claimKakaoLinkTokenAndLink(rawToken, async (claimedPayload, client) => {
+      await client.sql`
+        INSERT INTO user_identities (user_id, provider, provider_user_id, email)
+        VALUES (${user.id}, 'kakao', ${claimedPayload.providerUserId}, ${claimedPayload.email})
+        ON CONFLICT (provider, provider_user_id) DO UPDATE SET last_login_at = now()
+      `
+    })
+
+    const sessionToken = signSession({ sub: user.id, email: user.email, tokenVersion: user.token_version })
+    res.setHeader('Set-Cookie', [buildSessionCookie(sessionToken), buildClearedKakaoLinkTokenCookie()])
+    res.status(200).json({ user: { id: user.id, email: user.email, emailVerified: user.email_verified } })
+  } catch (err) {
+    if (err instanceof KakaoLinkTokenAlreadyUsedError) {
+      // 비밀번호 확인 사이(peek~claim)에 다른 요청이 같은 토큰을 먼저
+      // 소비한, 극히 드문 동시 요청 경쟁 상태 — 이미 사용됨으로 안내한다.
+      res.setHeader('Set-Cookie', buildClearedKakaoLinkTokenCookie())
+      res.status(400).json({ error: '이미 처리된 연결 요청이에요. 카카오 로그인을 다시 시도해주세요.' })
+      return
+    }
+    if (err instanceof Error && err.message === 'AUTH_SECRET_MISSING') {
+      console.error('[api/auth/login:kakao-link] AUTH_SECRET is not configured')
+      res.status(500).json({ error: '서버에 AUTH_SECRET이 설정되지 않았어요.' })
+      return
+    }
+    console.error('[api/auth/login:kakao-link] unexpected error', err)
+    res.status(500).json({ error: '계정 연결 중 오류가 발생했어요.' })
+  }
+}
+
+// 지시서("계정 연결 완료 또는 취소 시 임시 인증 정보 삭제"): 로그인
+// 화면의 "취소하고 돌아가기"가 누르는 즉시 호출한다 — 쿠키만 지우는 게
+// 아니라 DB의 미사용 토큰도 함께 지워, 취소한 연결 요청을 더는 쓸 수
+// 없게 만든다. 로그인 전 상태에서 호출되므로 세션은 필요 없다.
+async function handleKakaoLinkCancel(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const rawToken = readKakaoLinkTokenCookie(req)
+  if (rawToken) {
+    try {
+      await deleteUnusedKakaoLinkToken(rawToken)
+    } catch (err) {
+      console.error('[api/auth/login:kakao-link-cancel] cleanup failed (non-fatal)', err)
+    }
+  }
+
+  res.setHeader('Set-Cookie', buildClearedKakaoLinkTokenCookie())
+  res.status(200).json({ cancelled: true })
+}
+
+// 지시서("카카오 계정 연결 해제"): access/refresh token은 애초에
+// 저장하지 않으므로 철회할 토큰이 없다 — 이 핸들러가 지우는
+// user_identities 행 하나가 유일하게 남아있던 카카오 연결 정보다.
+// 계정 자체(이메일·대화·AI 키우기 등)는 전혀 건드리지 않는다.
+async function handleKakaoUnlink(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const session = await getSessionUser(req)
+  if (!session) {
+    res.status(401).json({ error: '로그인이 필요해요.' })
+    return
+  }
+
+  try {
+    await ensureUserIdentitiesTable()
+    await sql`DELETE FROM user_identities WHERE user_id = ${session.sub} AND provider = 'kakao'`
+    res.status(200).json({ unlinked: true })
+  } catch (err) {
+    console.error('[api/auth/login:kakao-unlink] unexpected error', err)
     res.status(500).json({ error: '연결 해제 중 오류가 발생했어요.' })
   }
 }

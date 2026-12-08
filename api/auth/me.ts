@@ -3,6 +3,7 @@ import { getSessionUser } from '../_lib/auth'
 import { ensureUsersTable, ensureUserIdentitiesTable, sql } from '../_lib/db'
 import { DAILY_QUESTION_LIMIT, getRemainingQuestions, isDailyLimitEnabled } from '../_lib/dailyLimit'
 import { isNaverLoginConfigured } from '../_lib/naverOAuth'
+import { isKakaoLoginConfigured } from '../_lib/kakaoOAuth'
 
 // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장):
 // getSessionUser가 돌려주는 세션 페이로드에는 email_verified가 없다
@@ -12,16 +13,16 @@ import { isNaverLoginConfigured } from '../_lib/naverOAuth'
 // 바꾸지 않는다(다른 호출부가 아주 많아 위험도가 높다).
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const session = await getSessionUser(req)
-  // 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 4번
-  // "환경변수가 누락된 경우 ... 네이버 로그인 기능만 안전하게
-  // 비활성화한다"): 로그인 여부와 무관하게 항상 내려준다 — 로그인·
-  // 회원가입 화면은 로그인 전 상태이므로 이 값으로 네이버 버튼 표시
-  // 여부를 결정한다(AuthContext가 앱 시작 시 항상 이 엔드포인트를
-  // 호출하므로 별도 API 호출이 늘지 않는다).
+  // 지시서(누리AI 신규 개발 PR — 네이버/카카오 간편 로그인 4번 "환경변수가
+  // 누락된 경우 ... 로그인 기능만 안전하게 비활성화한다"): 로그인 여부와
+  // 무관하게 항상 내려준다 — 로그인·회원가입 화면은 로그인 전 상태이므로
+  // 이 값으로 버튼 표시 여부를 결정한다(AuthContext가 앱 시작 시 항상
+  // 이 엔드포인트를 호출하므로 별도 API 호출이 늘지 않는다).
   const naverLoginEnabled = isNaverLoginConfigured()
+  const kakaoLoginEnabled = isKakaoLoginConfigured()
 
   if (!session) {
-    res.status(200).json({ user: null, naverLoginEnabled })
+    res.status(200).json({ user: null, naverLoginEnabled, kakaoLoginEnabled })
     return
   }
 
@@ -31,28 +32,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   `
   const emailVerified = userResult.rows[0]?.email_verified ?? true
 
-  // 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 8번
-  // "네이버 계정 연결 해제"): 마이페이지가 "연결 해제" 버튼을 보여줄지
-  // 판단하는 값 — user_identities에 그 계정의 naver 행이 있는지만 본다.
+  // 지시서(누리AI 신규 개발 PR — 네이버/카카오 간편 로그인 "계정 연결
+  // 해제"): 마이페이지가 "연결 해제" 버튼을 보여줄지 판단하는 값 —
+  // user_identities에 그 계정의 naver/kakao 행이 각각 있는지만 본다.
   await ensureUserIdentitiesTable()
-  const identityResult = await sql<{ id: number }>`
-    SELECT id FROM user_identities WHERE user_id = ${session.sub} AND provider = 'naver'
+  const identityResult = await sql<{ provider: 'naver' | 'kakao' }>`
+    SELECT provider FROM user_identities WHERE user_id = ${session.sub} AND provider IN ('naver', 'kakao')
   `
-  const naverLinked = identityResult.rows.length > 0
+  const naverLinked = identityResult.rows.some((r) => r.provider === 'naver')
+  const kakaoLinked = identityResult.rows.some((r) => r.provider === 'kakao')
 
   // Both fields are omitted entirely when the feature flag is off, so a
   // client that doesn't know about them sees exactly the old response
   // shape — and no DB call for usage happens in that case either.
   if (!isDailyLimitEnabled()) {
-    res.status(200).json({ user: { id: session.sub, email: session.email, emailVerified, naverLinked }, naverLoginEnabled })
+    res.status(200).json({
+      user: { id: session.sub, email: session.email, emailVerified, naverLinked, kakaoLinked },
+      naverLoginEnabled,
+      kakaoLoginEnabled,
+    })
     return
   }
 
   const remainingQuestions = await getRemainingQuestions(session.sub)
   res.status(200).json({
-    user: { id: session.sub, email: session.email, emailVerified, naverLinked },
+    user: { id: session.sub, email: session.email, emailVerified, naverLinked, kakaoLinked },
     dailyQuestionLimit: DAILY_QUESTION_LIMIT,
     remainingQuestions,
     naverLoginEnabled,
+    kakaoLoginEnabled,
   })
 }

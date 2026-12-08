@@ -142,6 +142,26 @@ export function buildClearedOAuthStateCookie(): string {
   return buildSetCookie(OAUTH_STATE_COOKIE, '', 0)
 }
 
+// 지시서(누리AI 카카오 소셜 로그인 연동 7번 "OAuth state 검증"): 네이버
+// state 쿠키와 완전히 같은 double-submit 패턴이지만 별도 쿠키명을
+// 쓴다 — 네이버 로그인(다른 탭)과 카카오 로그인이 동시에 진행 중이어도
+// 서로의 state 쿠키를 덮어쓰지 않게 하기 위해서다.
+export const KAKAO_OAUTH_STATE_COOKIE = 'kakao_oauth_state'
+
+export function readKakaoOAuthStateCookie(req: IncomingMessage): string | undefined {
+  const header = req.headers.cookie
+  if (!header) return undefined
+  return parseCookieHeader(header)[KAKAO_OAUTH_STATE_COOKIE]
+}
+
+export function buildKakaoOAuthStateCookie(state: string): string {
+  return buildSetCookie(KAKAO_OAUTH_STATE_COOKIE, state, OAUTH_STATE_MAX_AGE_SECONDS)
+}
+
+export function buildClearedKakaoOAuthStateCookie(): string {
+  return buildSetCookie(KAKAO_OAUTH_STATE_COOKIE, '', 0)
+}
+
 // 지시서(PR #180 후속 "네이버 간편 로그인 보안 강화" 2번 "URL 주소창
 // 토큰 노출 방지"): 이메일이 같은 기존 계정을 발견했을 때 발급하는
 // 연결 확인용 원문 토큰을 더 이상 /login?naverLinkToken=... 쿼리로
@@ -168,6 +188,28 @@ export function buildNaverLinkTokenCookie(token: string): string {
 
 export function buildClearedNaverLinkTokenCookie(): string {
   return buildSetCookie(NAVER_LINK_TOKEN_COOKIE, '', 0)
+}
+
+// 지시서(누리AI 카카오 소셜 로그인 연동 7번 "인증정보 노출 방지"): 네이버
+// 연결 토큰 쿠키와 완전히 같은 설계·이유(위 주석 참고)지만, 두 소셜
+// 로그인 플로우가 동시에 진행될 수도 있으므로(예: 다른 탭) 별도
+// 쿠키명을 쓴다 — 하나의 쿠키를 공유하면 서로의 연결 확인 절차를
+// 덮어쓸 수 있다.
+export const KAKAO_LINK_TOKEN_COOKIE = 'kakao_link_token'
+const KAKAO_LINK_TOKEN_MAX_AGE_SECONDS = 10 * 60 // 10 minutes — DB 쪽 토큰 유효기간과 동일
+
+export function readKakaoLinkTokenCookie(req: IncomingMessage): string | undefined {
+  const header = req.headers.cookie
+  if (!header) return undefined
+  return parseCookieHeader(header)[KAKAO_LINK_TOKEN_COOKIE]
+}
+
+export function buildKakaoLinkTokenCookie(token: string): string {
+  return buildSetCookie(KAKAO_LINK_TOKEN_COOKIE, token, KAKAO_LINK_TOKEN_MAX_AGE_SECONDS)
+}
+
+export function buildClearedKakaoLinkTokenCookie(): string {
+  return buildSetCookie(KAKAO_LINK_TOKEN_COOKIE, '', 0)
 }
 
 // Beyond the signature/expiry check in verifySession, this also confirms

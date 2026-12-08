@@ -9,6 +9,10 @@
     { "src": "/api/auth/naver/callback", "dest": "/api/auth/login?action=naver-callback" },
     { "src": "/api/auth/naver/link", "dest": "/api/auth/login?action=naver-link" },
     { "src": "/api/auth/naver/unlink", "dest": "/api/auth/login?action=naver-unlink" },
+    { "src": "/api/auth/kakao", "dest": "/api/auth/login?action=kakao" },
+    { "src": "/api/auth/kakao/callback", "dest": "/api/auth/login?action=kakao-callback" },
+    { "src": "/api/auth/kakao/link", "dest": "/api/auth/login?action=kakao-link" },
+    { "src": "/api/auth/kakao/unlink", "dest": "/api/auth/login?action=kakao-unlink" },
     { "handle": "filesystem" },
     { "src": "^(?!/api/).*", "dest": "/index.html" }
   ]
