@@ -12,7 +12,7 @@ const COMPANION_LABEL = { nuri: '누리', duri: '두리' } as const
 const STAGE_LABEL = { child: '어린이', adult: '성인' } as const
 
 export default function MyPage() {
-  const { user, loading, logout, deleteAccount, resendVerificationEmail } = useAuth()
+  const { user, loading, logout, deleteAccount, resendVerificationEmail, unlinkNaverAccount } = useAuth()
   const { chats } = useChats()
   const { characters } = useGrowth()
   const navigate = useNavigate()
@@ -24,6 +24,9 @@ export default function MyPage() {
   // 미인증 계정에 보여줄 재발송 상태.
   const [resending, setResending] = useState(false)
   const [resendMessage, setResendMessage] = useState<string | null>(null)
+  // 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 8번).
+  const [unlinking, setUnlinking] = useState(false)
+  const [unlinkMessage, setUnlinkMessage] = useState<string | null>(null)
 
   const handleResendVerification = async () => {
     setResending(true)
@@ -35,6 +38,19 @@ export default function MyPage() {
       setResendMessage(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했어요.')
     } finally {
       setResending(false)
+    }
+  }
+
+  const handleUnlinkNaver = async () => {
+    setUnlinking(true)
+    setUnlinkMessage(null)
+    try {
+      await unlinkNaverAccount()
+      setUnlinkMessage('네이버 계정 연결을 해제했어요.')
+    } catch (err) {
+      setUnlinkMessage(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했어요.')
+    } finally {
+      setUnlinking(false)
     }
   }
 
@@ -126,6 +142,22 @@ export default function MyPage() {
             </div>
           )}
           {resendMessage && <p className="mt-1 text-xs text-slate-500">{resendMessage}</p>}
+          {user.naverLinked && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                네이버 계정 연결됨
+              </span>
+              <button
+                type="button"
+                onClick={handleUnlinkNaver}
+                disabled={unlinking}
+                className="text-xs font-semibold text-slate-500 hover:underline disabled:opacity-60"
+              >
+                {unlinking ? '해제 중...' : '연결 해제'}
+              </button>
+            </div>
+          )}
+          {unlinkMessage && <p className="mt-1 text-xs text-slate-500">{unlinkMessage}</p>}
         </div>
       </div>
 

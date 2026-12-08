@@ -1,11 +1,11 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { randomBytes, createHash } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { ensureUsersTable, ensureEmailVerificationTable, sql, type UserRow } from '../_lib/db'
 import { signSession, buildSessionCookie, isValidEmail, getSessionUser } from '../_lib/auth'
 import { isDisposableEmailDomain } from '../_lib/disposableEmail'
 import { tooManyRecentHits, recordHit, clientIp } from '../_lib/rateLimit'
-import { sendVerificationEmail, EmailConfigError, EmailSendError } from '../_lib/email'
+import { issueAndSendVerificationToken } from '../_lib/emailVerificationToken'
 
 // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장): 하나의
 // 파일에 signup/이메일 인증/인증 재발송 3개 동작을 ?action으로
@@ -13,7 +13,6 @@ import { sendVerificationEmail, EmailConfigError, EmailSendError } from '../_lib
 // 플랜의 서버리스 함수 12개 한도, vercel.json 참고)다. 기본(동작 없음)
 // 은 기존 회원가입 그대로라 프런트의 기존 POST /api/auth/signup 호출은
 // 전혀 바뀌지 않는다.
-const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours
 const MIN_RESEND_INTERVAL_MS = 60 * 1000 // 최소 1분 간격(연타 방지)
 const MAX_RESENDS_PER_DAY = 5 // 지시서 "인증 재발송 횟수 제한"
 
@@ -21,35 +20,6 @@ const GENERIC_INVALID_MESSAGE = '링크가 올바르지 않거나 만료됐어�
 
 function hashToken(rawToken: string): string {
   return createHash('sha256').update(rawToken).digest('hex')
-}
-
-function buildVerifyUrl(req: VercelRequest, rawToken: string): string {
-  const proto = (req.headers?.['x-forwarded-proto'] as string | undefined) || 'https'
-  const host = req.headers?.host
-  return `${proto}://${host}/verify-email?token=${rawToken}`
-}
-
-async function issueAndSendVerificationToken(req: VercelRequest, userId: number, email: string): Promise<boolean> {
-  const rawToken = randomBytes(32).toString('hex')
-  const tokenHash = hashToken(rawToken)
-  const expiresAt = new Date(Date.now() + VERIFY_TOKEN_TTL_MS)
-
-  await sql`
-    INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
-    VALUES (${userId}, ${tokenHash}, ${expiresAt.toISOString()})
-  `
-
-  try {
-    await sendVerificationEmail(email, buildVerifyUrl(req, rawToken))
-    return true
-  } catch (err) {
-    // 지시서: 가입 자체는 이메일 발송 실패로 막지 않는다(일시적인 Resend
-    // 장애로 계정 생성까지 실패하면 더 나쁘다) — 대신 emailSent:false를
-    // 응답에 실어 보내 프런트가 "재발송" 안내를 보여줄 수 있게 한다.
-    const detail = err instanceof EmailConfigError ? 'RESEND_API_KEY_MISSING' : err instanceof EmailSendError ? err.message : String(err)
-    console.error(`[api/auth/signup] verification email failed to send: ${detail}`)
-    return false
-  }
 }
 
 async function handleSignup(req: VercelRequest, res: VercelResponse) {

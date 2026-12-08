@@ -99,9 +99,9 @@ function parseCookieHeader(header: string): Record<string, string> {
   return result
 }
 
-function buildSetCookie(value: string, maxAge: number): string {
+function buildSetCookie(name: string, value: string, maxAge: number): string {
   return [
-    `${SESSION_COOKIE}=${encodeURIComponent(value)}`,
+    `${name}=${encodeURIComponent(value)}`,
     'Path=/',
     `Max-Age=${maxAge}`,
     'HttpOnly',
@@ -114,6 +114,32 @@ export function readSessionCookie(req: IncomingMessage): string | undefined {
   const header = req.headers.cookie
   if (!header) return undefined
   return parseCookieHeader(header)[SESSION_COOKIE]
+}
+
+// 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 5번
+// "암호학적으로 안전한 무작위 state 생성 / state의 세션 연결, 유효기간
+// 설정 및 일회성 사용 / CSRF 공격 방지"): state 자체를 DB에 저장하지
+// 않고(네이버로 리다이렉트하는 시점엔 아직 로그인 전이라 세션이 없음),
+// "double-submit cookie" 방식으로 검증한다 — 서버가 만든 state를 ①
+// 네이버로 보내는 쿼리 파라미터와 ②이 짧은 수명의 HttpOnly 쿠키에
+// 동시에 담아두고, 콜백이 돌아오면 그 둘이 똑같은지만 비교한다. 쿠키는
+// 10분 뒤 자동 만료되고(유효기간), 콜백에서 쓰자마자 즉시 지워
+// 버리므로(일회성 사용) 재전송 공격도 막는다.
+export const OAUTH_STATE_COOKIE = 'naver_oauth_state'
+const OAUTH_STATE_MAX_AGE_SECONDS = 10 * 60 // 10 minutes
+
+export function readOAuthStateCookie(req: IncomingMessage): string | undefined {
+  const header = req.headers.cookie
+  if (!header) return undefined
+  return parseCookieHeader(header)[OAUTH_STATE_COOKIE]
+}
+
+export function buildOAuthStateCookie(state: string): string {
+  return buildSetCookie(OAUTH_STATE_COOKIE, state, OAUTH_STATE_MAX_AGE_SECONDS)
+}
+
+export function buildClearedOAuthStateCookie(): string {
+  return buildSetCookie(OAUTH_STATE_COOKIE, '', 0)
 }
 
 // Beyond the signature/expiry check in verifySession, this also confirms
@@ -158,11 +184,11 @@ export function requireVerifiedEmail(user: AuthenticatedUser, res: { status: (co
 }
 
 export function buildSessionCookie(token: string): string {
-  return buildSetCookie(token, SESSION_MAX_AGE_SECONDS)
+  return buildSetCookie(SESSION_COOKIE, token, SESSION_MAX_AGE_SECONDS)
 }
 
 export function buildClearedSessionCookie(): string {
-  return buildSetCookie('', 0)
+  return buildSetCookie(SESSION_COOKIE, '', 0)
 }
 
 export function isValidEmail(email: string): boolean {

@@ -21,6 +21,8 @@ const state = {
   passwordResetTokens: [], // { id, user_id, token_hash, expires_at, used_at }
   emailVerificationTokens: [], // { id, user_id, token_hash, expires_at, used_at, created_at }
   rateLimitHits: [], // { key, created_at }
+  userIdentities: [], // { id, user_id, provider, provider_user_id, email, last_login_at }
+  nextUserIdentityId: 1,
   characters: [], // { id, user_id, companion_type, stage, custom_profession_label, focus_percent }
   knowledgeEntries: [], // { id, user_id, character_id, profession, custom_profession_label, title, original_content, final_content, verification_status, verification_explanation, client_request_id, source, mission_type, age_tier_at_save, knowledge_category }
   characterMessages: [], // { id, user_id, character_id, speaker, source, content, verification_status, knowledge_entry_id }
@@ -71,6 +73,8 @@ function reset() {
   state.passwordResetTokens = []
   state.emailVerificationTokens = []
   state.rateLimitHits = []
+  state.userIdentities = []
+  state.nextUserIdentityId = 1
   state.characters = []
   state.knowledgeEntries = []
   state.characterMessages = []
@@ -120,6 +124,12 @@ function sql(strings, ...values) {
   if (has(text, 'SELECT email_verified FROM users WHERE id')) {
     const u = state.users.get(values[0])
     return Promise.resolve({ rows: u ? [{ email_verified: u.email_verified }] : [] })
+  }
+
+  // --- login.ts: naver-callback's existing-identity lookup ---
+  if (has(text, 'SELECT id, email, token_version, email_verified FROM users WHERE id')) {
+    const u = state.users.get(values[0])
+    return Promise.resolve({ rows: u ? [{ id: u.id, email: u.email, token_version: u.token_version, email_verified: u.email_verified }] : [] })
   }
 
   // --- signup.ts: resend-verification lookup ---
@@ -1356,6 +1366,64 @@ function sql(strings, ...values) {
     }
     state.examAttempts.push(entry)
     return Promise.resolve({ rows: [{ ...entry }] })
+  }
+
+  // --- api/auth/login.ts, api/auth/me.ts: 네이버 OAuth 소셜 식별자 ---
+  if (has(text, 'SELECT id, user_id FROM user_identities') && has(text, "provider = 'naver'")) {
+    const [providerUserId] = values
+    const row = state.userIdentities.find((r) => r.provider === 'naver' && r.provider_user_id === providerUserId)
+    return Promise.resolve({ rows: row ? [{ id: row.id, user_id: row.user_id }] : [] })
+  }
+  if (has(text, 'SELECT id FROM user_identities') && has(text, "provider = 'naver'")) {
+    const [userId] = values
+    const rows = state.userIdentities.filter((r) => r.provider === 'naver' && r.user_id === userId).map((r) => ({ id: r.id }))
+    return Promise.resolve({ rows })
+  }
+  if (has(text, 'UPDATE user_identities SET last_login_at')) {
+    const [id] = values
+    const row = state.userIdentities.find((r) => r.id === id)
+    if (row) row.last_login_at = new Date().toISOString()
+    return Promise.resolve({ rows: [] })
+  }
+  // 'naver'는 두 INSERT 문 모두 SQL 리터럴로 직접 적혀 있어(바인드
+  // 파라미터가 아니다) values 배열에는 들어있지 않다 — (userId,
+  // providerUserId, email) 3개만 온다.
+  if (has(text, 'INSERT INTO user_identities') && has(text, 'DO NOTHING')) {
+    const [userId, providerUserId, email] = values
+    const exists = state.userIdentities.some((r) => r.provider === 'naver' && r.provider_user_id === providerUserId)
+    if (!exists) {
+      state.userIdentities.push({
+        id: state.nextUserIdentityId++,
+        user_id: userId,
+        provider: 'naver',
+        provider_user_id: providerUserId,
+        email,
+        last_login_at: new Date().toISOString(),
+      })
+    }
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'INSERT INTO user_identities') && has(text, 'DO UPDATE SET last_login_at')) {
+    const [userId, providerUserId, email] = values
+    const existing = state.userIdentities.find((r) => r.provider === 'naver' && r.provider_user_id === providerUserId)
+    if (existing) {
+      existing.last_login_at = new Date().toISOString()
+    } else {
+      state.userIdentities.push({
+        id: state.nextUserIdentityId++,
+        user_id: userId,
+        provider: 'naver',
+        provider_user_id: providerUserId,
+        email,
+        last_login_at: new Date().toISOString(),
+      })
+    }
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'DELETE FROM user_identities') && has(text, "provider = 'naver'")) {
+    const [userId] = values
+    state.userIdentities = state.userIdentities.filter((r) => !(r.user_id === userId && r.provider === 'naver'))
+    return Promise.resolve({ rows: [] })
   }
 
   throw new Error(`mock-postgres: unhandled statement: ${text}`)

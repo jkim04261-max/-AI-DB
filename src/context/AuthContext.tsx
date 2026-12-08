@@ -8,6 +8,10 @@ export interface AuthUser {
   // 쪽 DEFAULT TRUE 마이그레이션)라 이 필드가 아예 없던 과거 응답과도
   // 호환된다(옵셔널로 둬서, 혹시 빠져 있으면 "인증됨"으로 간주).
   emailVerified?: boolean
+  // 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 8번
+  // "네이버 계정 연결 해제"): 옵셔널 — 로그인 전 응답(emailVerified와
+  // 동일한 이유)과도 호환된다.
+  naverLinked?: boolean
 }
 
 interface AuthContextValue {
@@ -27,6 +31,17 @@ interface AuthContextValue {
   // 서버가 session.sub 기준으로만 발송 대상을 정하므로 이메일을 따로
   // 넘기지 않는다.
   resendVerificationEmail: () => Promise<{ message: string }>
+  // 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 4번
+  // "환경변수가 누락된 경우 ... 네이버 로그인 기능만 안전하게
+  // 비활성화한다"): /api/auth/me가 내려주는 값 그대로 — 로딩 중엔
+  // false로 시작해 버튼이 깜빡 보였다가 사라지는 일이 없다.
+  naverLoginEnabled: boolean
+  // 지시서(6번 "기존 이메일 계정과 이메일이 동일한 경우 ... 비밀번호로
+  // 로그인하거나 안전한 추가 본인확인 절차를 완료한 후 네이버 계정을
+  // 연결"): 네이버 콜백이 돌려준 linkToken과 그 계정의 실제 비밀번호를
+  // 함께 보낸다.
+  linkNaverAccount: (linkToken: string, password: string) => Promise<void>
+  unlinkNaverAccount: () => Promise<void>
 }
 
 async function parseJsonResponse(res: Response) {
@@ -44,16 +59,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [dailyQuestionLimit, setDailyQuestionLimit] = useState<number | null>(null)
   const [remainingQuestions, setRemainingQuestions] = useState<number | null>(null)
+  const [naverLoginEnabled, setNaverLoginEnabled] = useState(false)
 
   type MeResponse = {
     user?: AuthUser | null
     dailyQuestionLimit?: number
     remainingQuestions?: number | null
+    naverLoginEnabled?: boolean
   }
   const applyMeResponse = useCallback((data: MeResponse) => {
     setUser(data.user ?? null)
     setDailyQuestionLimit(data.dailyQuestionLimit ?? null)
     setRemainingQuestions(data.remainingQuestions ?? null)
+    setNaverLoginEnabled(data.naverLoginEnabled ?? false)
   }, [])
 
   useEffect(() => {
@@ -116,6 +134,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { message: data.message || '인증 메일을 다시 보냈어요.' }
   }, [])
 
+  const linkNaverAccount = useCallback(async (linkToken: string, password: string) => {
+    const res = await fetch('/api/auth/naver/link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: linkToken, password }),
+    })
+    const data = await parseJsonResponse(res)
+    setUser(data.user ?? null)
+    fetch('/api/auth/me')
+      .then((res) => res.json())
+      .then((meData: MeResponse) => applyMeResponse(meData))
+      .catch(() => {})
+  }, [applyMeResponse])
+
+  const unlinkNaverAccount = useCallback(async () => {
+    const res = await fetch('/api/auth/naver/unlink', { method: 'POST' })
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
+    if (!res.ok) {
+      throw new Error(data.error || '연결 해제 중 오류가 발생했어요.')
+    }
+    fetch('/api/auth/me')
+      .then((res) => res.json())
+      .then((meData: MeResponse) => applyMeResponse(meData))
+      .catch(() => {})
+  }, [applyMeResponse])
+
   const deleteAccount = useCallback(async () => {
     const res = await fetch('/api/account/delete', { method: 'DELETE' })
     const data = (await res.json().catch(() => ({}))) as { error?: string }
@@ -140,6 +184,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
         deleteAccount,
         resendVerificationEmail,
+        naverLoginEnabled,
+        linkNaverAccount,
+        unlinkNaverAccount,
       }}
     >
       {children}

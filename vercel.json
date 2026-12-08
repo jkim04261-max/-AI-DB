@@ -5,6 +5,10 @@
     { "src": "/api/auth/reset-password", "dest": "/api/auth/password-reset?action=reset" },
     { "src": "/api/auth/verify-email", "dest": "/api/auth/signup?action=verify-email" },
     { "src": "/api/auth/resend-verification", "dest": "/api/auth/signup?action=resend-verification" },
+    { "src": "/api/auth/naver", "dest": "/api/auth/login?action=naver" },
+    { "src": "/api/auth/naver/callback", "dest": "/api/auth/login?action=naver-callback" },
+    { "src": "/api/auth/naver/link", "dest": "/api/auth/login?action=naver-link" },
+    { "src": "/api/auth/naver/unlink", "dest": "/api/auth/login?action=naver-unlink" },
     { "handle": "filesystem" },
     { "src": "^(?!/api/).*", "dest": "/index.html" }
   ]
