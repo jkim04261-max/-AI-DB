@@ -11,6 +11,15 @@ export interface SessionPayload {
   tokenVersion: number
 }
 
+// getSessionUser's return type: the signed-cookie payload plus the
+// account's *current* email_verified flag (looked up fresh from the DB on
+// every call, like token_version already was — never baked into the
+// signed cookie itself, so a user who finishes verification is unblocked
+// immediately without needing a new cookie).
+export interface AuthenticatedUser extends SessionPayload {
+  emailVerified: boolean
+}
+
 function getAuthSecret(): string {
   const secret = process.env.AUTH_SECRET
   if (!secret) {
@@ -115,7 +124,7 @@ export function readSessionCookie(req: IncomingMessage): string | undefined {
 // and expiry are still otherwise valid. This is the only invalidation path:
 // sessions are stateless (never stored server-side), so there is no session
 // row to delete.
-export async function getSessionUser(req: IncomingMessage): Promise<SessionPayload | null> {
+export async function getSessionUser(req: IncomingMessage): Promise<AuthenticatedUser | null> {
   const token = readSessionCookie(req)
   if (!token) return null
 
@@ -123,15 +132,29 @@ export async function getSessionUser(req: IncomingMessage): Promise<SessionPaylo
   if (!payload) return null
 
   await ensureUsersTable()
-  const result = await sql<{ token_version: number }>`
-    SELECT token_version FROM users WHERE id = ${payload.sub}
+  const result = await sql<{ token_version: number; email_verified: boolean }>`
+    SELECT token_version, email_verified FROM users WHERE id = ${payload.sub}
   `
-  const currentVersion = result.rows[0]?.token_version
-  if (currentVersion === undefined || currentVersion !== payload.tokenVersion) {
+  const row = result.rows[0]
+  if (row === undefined || row.token_version !== payload.tokenVersion) {
     return null
   }
 
-  return payload
+  return { ...payload, emailVerified: row.email_verified }
+}
+
+// 지시서(PR #178 후속 "이메일 인증 보안 강화" 2~5번): 이메일 소유권
+// 인증 전 계정은 로그인(세션 발급) 자체는 막지 않지만(기존 흐름 보호),
+// AI 대화·AI 키우기·첨부파일 등 실제 서비스 이용은 서버에서 차단해야
+// 한다. 각 보호 대상 API 핸들러가 getSessionUser로 세션을 확인한 바로
+// 뒤에 이 함수를 호출해 공통된 403 응답을 내려준다.
+export function requireVerifiedEmail(user: AuthenticatedUser, res: { status: (code: number) => { json: (body: unknown) => void } }): boolean {
+  if (user.emailVerified) return true
+  res.status(403).json({
+    error: '이메일 인증을 완료해야 이용할 수 있어요. 마이페이지에서 인증 메일을 다시 받을 수 있어요.',
+    code: 'EMAIL_NOT_VERIFIED',
+  })
+  return false
 }
 
 export function buildSessionCookie(token: string): string {

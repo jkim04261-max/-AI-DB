@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client'
-import { getSessionUser } from '../_lib/auth'
+import { getSessionUser, requireVerifiedEmail } from '../_lib/auth'
 
 // 지시서(첨부 파일 확장): api/conversations/[id].ts의
 // ALLOWED_ATTACHMENT_MIME_TYPES와 반드시 같은 목록이어야 한다 — 여기서
@@ -23,6 +23,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(401).json({ error: '로그인이 필요해요.' })
     return
   }
+  if (!requireVerifiedEmail(session, res)) return
 
   try {
     const body = req.body as HandleUploadBody
