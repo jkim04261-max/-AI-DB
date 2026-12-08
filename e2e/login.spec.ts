@@ -347,3 +347,118 @@ test.describe('네이버 계정 연결 확인 화면', () => {
     await expect(page.getByText('네이버 로그인을 취소했어요.')).toBeVisible()
   })
 })
+
+// 지시서(누리AI 카카오 소셜 로그인 연동 2~3번 "기존 네이버 로그인 버튼
+// 아래에 노란색 '카카오로 시작하기' 버튼을 추가" / "카카오 OAuth 인증 및
+// 콜백 처리"): 네이버 버튼 e2e와 완전히 같은 검증 — 실제 카카오 인증
+// 서버로는 나가지 않는다.
+test.describe('카카오 간편 로그인 버튼', () => {
+  test('환경변수가 설정돼 있으면(kakaoLoginEnabled:true) 네이버 버튼 아래에 카카오 버튼이 보인다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true, kakaoLoginEnabled: true })
+
+    await page.goto('/login')
+    const naverButton = page.getByRole('button', { name: '네이버로 시작하기' })
+    const kakaoButton = page.getByRole('button', { name: '카카오로 시작하기' })
+    await expect(naverButton).toBeVisible()
+    await expect(kakaoButton).toBeVisible()
+    // "기존 네이버 로그인 버튼 아래에" — DOM 순서로 확인한다.
+    const naverBox = await naverButton.boundingBox()
+    const kakaoBox = await kakaoButton.boundingBox()
+    expect(naverBox && kakaoBox && kakaoBox.y > naverBox.y).toBe(true)
+
+    await page.goto('/signup')
+    await expect(page.getByRole('button', { name: '카카오로 시작하기' })).toBeVisible()
+  })
+
+  test('환경변수가 없으면(kakaoLoginEnabled:false) 카카오 버튼이 보이지 않는다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true, kakaoLoginEnabled: false })
+
+    await page.goto('/login')
+    await expect(page.getByRole('button', { name: '네이버로 시작하기' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '카카오로 시작하기' })).toHaveCount(0)
+  })
+
+  test('카카오 버튼을 누르면 /api/auth/kakao로 이동을 시도한다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, kakaoLoginEnabled: true })
+    let requested = false
+    await page.route('**/api/auth/kakao', async (route) => {
+      requested = true
+      await route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' })
+    })
+
+    await page.goto('/login')
+    await page.getByRole('button', { name: '카카오로 시작하기' }).click()
+    await page.waitForURL('**/api/auth/kakao')
+    expect(requested).toBe(true)
+  })
+})
+
+// 지시서(6번 "안전한 계정 연동" / 7번 "인증정보 노출 방지"): 네이버 계정
+// 연결 확인 화면 e2e와 완전히 같은 검증 — kakaoLink=1 플래그만 쿼리로
+// 오고, 토큰 원문은 URL 어디에도 없다.
+test.describe('카카오 계정 연결 확인 화면', () => {
+  test('kakaoLink=1로 돌아오면 일반 로그인 폼 대신 비밀번호 확인 화면을 보여주고, 성공 시 홈으로 이동한다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, kakaoLoginEnabled: true })
+    let linkRequestBody: Record<string, unknown> | undefined
+    await page.route('**/api/auth/kakao/link', async (route) => {
+      linkRequestBody = route.request().postDataJSON() as Record<string, unknown>
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: { id: 1, email: 'existing@kakao.com', emailVerified: true } }),
+      })
+    })
+    await page.route('**/api/auth/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: { id: 1, email: 'existing@kakao.com', emailVerified: true }, kakaoLoginEnabled: true }),
+      })
+    })
+    await page.route('**/api/conversations', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversations: [] }) })
+    })
+    await mockEmptyCharacters(page)
+
+    await page.goto('/login?kakaoLink=1')
+
+    await expect(page.getByText('카카오 계정 연결')).toBeVisible()
+    await expect(page.getByPlaceholder('이메일')).toHaveCount(0)
+    await page.getByPlaceholder('기존 계정 비밀번호').fill('correct-password')
+    await page.getByRole('button', { name: '비밀번호 확인하고 연결하기' }).click()
+
+    await expect(page).toHaveURL('/')
+    expect(linkRequestBody).toEqual({ password: 'correct-password' })
+  })
+
+  test('"취소하고 돌아가기"를 누르면 취소 API를 호출하고 로그인 화면으로 돌아간다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, kakaoLoginEnabled: true })
+    let cancelCalled = false
+    await page.route('**/api/auth/login*', async (route) => {
+      cancelCalled = true
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ cancelled: true }) })
+    })
+
+    await page.goto('/login?kakaoLink=1')
+    await expect(page.getByText('카카오 계정 연결')).toBeVisible()
+    await page.getByRole('button', { name: '취소하고 돌아가기' }).click()
+
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.getByPlaceholder('이메일')).toBeVisible()
+    expect(cancelCalled).toBe(true)
+  })
+
+  test('kakaoError 코드가 붙어 돌아오면 한국어 안내 문구를 보여준다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, kakaoLoginEnabled: true })
+
+    await page.goto('/login?kakaoError=cancelled')
+
+    await expect(page.getByText('카카오 로그인을 취소했어요.')).toBeVisible()
+  })
+})

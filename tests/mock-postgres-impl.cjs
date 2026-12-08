@@ -24,6 +24,8 @@ const state = {
   userIdentities: [], // { id, user_id, provider, provider_user_id, email, last_login_at }
   nextUserIdentityId: 1,
   naverLinkTokens: [], // { id, token_hash, provider_user_id, email, expires_at, used_at, created_at }
+  kakaoLinkTokens: [], // { id, token_hash, provider_user_id, email, expires_at, used_at, created_at }
+  nextKakaoLinkTokenId: 1,
   nextNaverLinkTokenId: 1,
   characters: [], // { id, user_id, companion_type, stage, custom_profession_label, focus_percent }
   knowledgeEntries: [], // { id, user_id, character_id, profession, custom_profession_label, title, original_content, final_content, verification_status, verification_explanation, client_request_id, source, mission_type, age_tier_at_save, knowledge_category }
@@ -78,6 +80,8 @@ function reset() {
   state.userIdentities = []
   state.nextUserIdentityId = 1
   state.naverLinkTokens = []
+  state.kakaoLinkTokens = []
+  state.nextKakaoLinkTokenId = 1
   state.nextNaverLinkTokenId = 1
   state.characters = []
   state.knowledgeEntries = []
@@ -1381,16 +1385,21 @@ function sql(strings, ...values) {
     return Promise.resolve({ rows: [{ ...entry }] })
   }
 
-  // --- api/auth/login.ts, api/auth/me.ts: 네이버 OAuth 소셜 식별자 ---
-  if (has(text, 'SELECT id, user_id FROM user_identities') && has(text, "provider = 'naver'")) {
-    const [providerUserId] = values
-    const row = state.userIdentities.find((r) => r.provider === 'naver' && r.provider_user_id === providerUserId)
-    return Promise.resolve({ rows: row ? [{ id: row.id, user_id: row.user_id }] : [] })
-  }
-  if (has(text, 'SELECT id FROM user_identities') && has(text, "provider = 'naver'")) {
+  // --- api/auth/me.ts: 네이버/카카오 연결 여부를 한 번에 조회 ---
+  if (has(text, 'SELECT provider FROM user_identities') && has(text, 'provider IN')) {
     const [userId] = values
-    const rows = state.userIdentities.filter((r) => r.provider === 'naver' && r.user_id === userId).map((r) => ({ id: r.id }))
+    const rows = state.userIdentities.filter((r) => r.user_id === userId).map((r) => ({ provider: r.provider }))
     return Promise.resolve({ rows })
+  }
+
+  // --- api/auth/login.ts: 네이버/카카오 OAuth 소셜 식별자(provider는
+  // SQL 리터럴로 직접 적혀 있어 바인드 파라미터가 아니다 — 텍스트에서
+  // 어느 쪽인지 직접 가려낸다) ---
+  if (has(text, 'SELECT id, user_id FROM user_identities') && (has(text, "provider = 'naver'") || has(text, "provider = 'kakao'"))) {
+    const provider = has(text, "provider = 'naver'") ? 'naver' : 'kakao'
+    const [providerUserId] = values
+    const row = state.userIdentities.find((r) => r.provider === provider && r.provider_user_id === providerUserId)
+    return Promise.resolve({ rows: row ? [{ id: row.id, user_id: row.user_id }] : [] })
   }
   if (has(text, 'UPDATE user_identities SET last_login_at')) {
     const [id] = values
@@ -1398,17 +1407,18 @@ function sql(strings, ...values) {
     if (row) row.last_login_at = new Date().toISOString()
     return Promise.resolve({ rows: [] })
   }
-  // 'naver'는 두 INSERT 문 모두 SQL 리터럴로 직접 적혀 있어(바인드
+  // provider는 두 INSERT 문 모두 SQL 리터럴로 직접 적혀 있어(바인드
   // 파라미터가 아니다) values 배열에는 들어있지 않다 — (userId,
   // providerUserId, email) 3개만 온다.
   if (has(text, 'INSERT INTO user_identities') && has(text, 'DO NOTHING')) {
+    const provider = has(text, "'naver'") ? 'naver' : 'kakao'
     const [userId, providerUserId, email] = values
-    const exists = state.userIdentities.some((r) => r.provider === 'naver' && r.provider_user_id === providerUserId)
+    const exists = state.userIdentities.some((r) => r.provider === provider && r.provider_user_id === providerUserId)
     if (!exists) {
       state.userIdentities.push({
         id: state.nextUserIdentityId++,
         user_id: userId,
-        provider: 'naver',
+        provider,
         provider_user_id: providerUserId,
         email,
         last_login_at: new Date().toISOString(),
@@ -1417,15 +1427,16 @@ function sql(strings, ...values) {
     return Promise.resolve({ rows: [] })
   }
   if (has(text, 'INSERT INTO user_identities') && has(text, 'DO UPDATE SET last_login_at')) {
+    const provider = has(text, "'naver'") ? 'naver' : 'kakao'
     const [userId, providerUserId, email] = values
-    const existing = state.userIdentities.find((r) => r.provider === 'naver' && r.provider_user_id === providerUserId)
+    const existing = state.userIdentities.find((r) => r.provider === provider && r.provider_user_id === providerUserId)
     if (existing) {
       existing.last_login_at = new Date().toISOString()
     } else {
       state.userIdentities.push({
         id: state.nextUserIdentityId++,
         user_id: userId,
-        provider: 'naver',
+        provider,
         provider_user_id: providerUserId,
         email,
         last_login_at: new Date().toISOString(),
@@ -1433,9 +1444,10 @@ function sql(strings, ...values) {
     }
     return Promise.resolve({ rows: [] })
   }
-  if (has(text, 'DELETE FROM user_identities') && has(text, "provider = 'naver'")) {
+  if (has(text, 'DELETE FROM user_identities') && (has(text, "provider = 'naver'") || has(text, "provider = 'kakao'"))) {
+    const provider = has(text, "provider = 'naver'") ? 'naver' : 'kakao'
     const [userId] = values
-    state.userIdentities = state.userIdentities.filter((r) => !(r.user_id === userId && r.provider === 'naver'))
+    state.userIdentities = state.userIdentities.filter((r) => !(r.user_id === userId && r.provider === provider))
     return Promise.resolve({ rows: [] })
   }
 
@@ -1477,6 +1489,48 @@ function sql(strings, ...values) {
   if (has(text, 'DELETE FROM naver_link_tokens') && has(text, 'expires_at <')) {
     const [cutoff] = values
     state.naverLinkTokens = state.naverLinkTokens.filter((r) => new Date(r.expires_at).getTime() >= new Date(cutoff).getTime())
+    return Promise.resolve({ rows: [] })
+  }
+
+  // --- api/_lib/kakaoLinkToken.ts (naver_link_tokens와 완전히 같은 구조,
+  // 완전히 별도 테이블) ---
+  if (has(text, 'INSERT INTO kakao_link_tokens')) {
+    const [tokenHash, providerUserId, email, expiresAt] = values
+    state.kakaoLinkTokens.push({
+      id: state.nextKakaoLinkTokenId++,
+      token_hash: tokenHash,
+      provider_user_id: providerUserId,
+      email,
+      expires_at: expiresAt,
+      used_at: null,
+      created_at: new Date().toISOString(),
+    })
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'SELECT provider_user_id, email FROM kakao_link_tokens')) {
+    const [tokenHash] = values
+    const row = state.kakaoLinkTokens.find(
+      (r) => r.token_hash === tokenHash && r.used_at === null && new Date(r.expires_at).getTime() > Date.now(),
+    )
+    return Promise.resolve({ rows: row ? [{ provider_user_id: row.provider_user_id, email: row.email }] : [] })
+  }
+  if (has(text, 'UPDATE kakao_link_tokens') && has(text, 'SET used_at = now()')) {
+    const [tokenHash] = values
+    const row = state.kakaoLinkTokens.find(
+      (r) => r.token_hash === tokenHash && r.used_at === null && new Date(r.expires_at).getTime() > Date.now(),
+    )
+    if (!row) return Promise.resolve({ rows: [] })
+    row.used_at = new Date().toISOString()
+    return Promise.resolve({ rows: [{ provider_user_id: row.provider_user_id, email: row.email }] })
+  }
+  if (has(text, 'DELETE FROM kakao_link_tokens') && has(text, 'token_hash =') && has(text, 'used_at IS NULL')) {
+    const [tokenHash] = values
+    state.kakaoLinkTokens = state.kakaoLinkTokens.filter((r) => !(r.token_hash === tokenHash && r.used_at === null))
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'DELETE FROM kakao_link_tokens') && has(text, 'expires_at <')) {
+    const [cutoff] = values
+    state.kakaoLinkTokens = state.kakaoLinkTokens.filter((r) => new Date(r.expires_at).getTime() >= new Date(cutoff).getTime())
     return Promise.resolve({ rows: [] })
   }
 

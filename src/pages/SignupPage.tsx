@@ -4,9 +4,10 @@ import { Sparkles } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import PasswordInput from '../components/PasswordInput'
 import NaverLoginButton from '../components/NaverLoginButton'
+import KakaoLoginButton from '../components/KakaoLoginButton'
 
 export default function SignupPage() {
-  const { signup, naverLoginEnabled } = useAuth()
+  const { signup, naverLoginEnabled, kakaoLoginEnabled } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -160,14 +161,15 @@ export default function SignupPage() {
         </button>
       </form>
 
-      {naverLoginEnabled && (
+      {(naverLoginEnabled || kakaoLoginEnabled) && (
         <div className="flex w-full flex-col gap-3">
           <div className="flex items-center gap-2 text-xs text-slate-300">
             <span className="h-px flex-1 bg-slate-200" />
             또는
             <span className="h-px flex-1 bg-slate-200" />
           </div>
-          <NaverLoginButton />
+          {naverLoginEnabled && <NaverLoginButton />}
+          {kakaoLoginEnabled && <KakaoLoginButton />}
         </div>
       )}
 

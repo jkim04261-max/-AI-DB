@@ -168,7 +168,7 @@ export function ensureUserIdentitiesTable() {
         CREATE TABLE IF NOT EXISTS user_identities (
           id SERIAL PRIMARY KEY,
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          provider TEXT NOT NULL CHECK (provider IN ('naver')),
+          provider TEXT NOT NULL CHECK (provider IN ('naver')), -- widened below, see DROP/ADD CONSTRAINT right after
           provider_user_id TEXT NOT NULL,
           email TEXT,
           created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -178,6 +178,19 @@ export function ensureUserIdentitiesTable() {
       `
       await sql`
         CREATE INDEX IF NOT EXISTS user_identities_user_id_idx ON user_identities (user_id)
+      `
+
+      // 지시서(누리AI 카카오 소셜 로그인 연동 1~2번): 이미 배포된 DB는
+      // 바로 위 CREATE TABLE IF NOT EXISTS가 아무 일도 하지 않아서
+      // (테이블이 이미 있으므로) 네이버 전용 CHECK가 그대로 남아있다 —
+      // characters_profession_check 등과 같은 기존 관례(이름 없는
+      // CHECK의 Postgres 기본 이름에 의존해 DROP 후 다시 추가)로 그
+      // 제약을 지우고 'kakao'를 포함한 값으로 다시 건다. 몇 번을 실행해도
+      // 같은 결과인 멱등 연산이라 콜드스타트마다 실행돼도 안전하다.
+      await sql`ALTER TABLE user_identities DROP CONSTRAINT IF EXISTS user_identities_provider_check`
+      await sql`
+        ALTER TABLE user_identities ADD CONSTRAINT user_identities_provider_check
+          CHECK (provider IN ('naver', 'kakao'))
       `
     })().catch((err) => {
       userIdentitiesTableReady = null
@@ -227,6 +240,42 @@ export function ensureNaverLinkTokensTable() {
     })
   }
   return naverLinkTokensTableReady
+}
+
+let kakaoLinkTokensTableReady: Promise<unknown> | null = null
+
+// 지시서(누리AI 카카오 소셜 로그인 연동 6~7번): naver_link_tokens와
+// 완전히 같은 원칙 — 별도 테이블로 분리하는 이유는 PR #180/#181에서
+// 이미 충분히 검증된 네이버 쪽 로직·테이블을 전혀 건드리지 않기
+// 위해서다("기존 정상 작동 코드를 보호").
+export function ensureKakaoLinkTokensTable() {
+  if (!kakaoLinkTokensTableReady) {
+    kakaoLinkTokensTableReady = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS kakao_link_tokens (
+          id SERIAL PRIMARY KEY,
+          token_hash TEXT NOT NULL,
+          provider_user_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          used_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS kakao_link_tokens_token_hash_idx
+          ON kakao_link_tokens (token_hash)
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS kakao_link_tokens_expires_at_idx
+          ON kakao_link_tokens (expires_at)
+      `
+    })().catch((err) => {
+      kakaoLinkTokensTableReady = null
+      throw err
+    })
+  }
+  return kakaoLinkTokensTableReady
 }
 
 let conversationsTablesReady: Promise<unknown> | null = null
@@ -852,7 +901,7 @@ export interface UserRow {
 export interface UserIdentityRow {
   id: number
   user_id: number
-  provider: 'naver'
+  provider: 'naver' | 'kakao'
   provider_user_id: string
   email: string | null
   created_at: string
@@ -860,6 +909,16 @@ export interface UserIdentityRow {
 }
 
 export interface NaverLinkTokenRow {
+  id: number
+  token_hash: string
+  provider_user_id: string
+  email: string
+  expires_at: string
+  used_at: string | null
+  created_at: string
+}
+
+export interface KakaoLinkTokenRow {
   id: number
   token_hash: string
   provider_user_id: string

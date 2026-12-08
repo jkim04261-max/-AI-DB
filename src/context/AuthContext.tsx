@@ -12,6 +12,9 @@ export interface AuthUser {
   // "네이버 계정 연결 해제"): 옵셔널 — 로그인 전 응답(emailVerified와
   // 동일한 이유)과도 호환된다.
   naverLinked?: boolean
+  // 지시서(누리AI 카카오 소셜 로그인 연동): naverLinked와 동일한 이유로
+  // 옵셔널.
+  kakaoLinked?: boolean
 }
 
 interface AuthContextValue {
@@ -43,6 +46,13 @@ interface AuthContextValue {
   linkNaverAccount: (password: string) => Promise<void>
   cancelNaverLink: () => Promise<void>
   unlinkNaverAccount: () => Promise<void>
+  // 지시서(누리AI 카카오 소셜 로그인 연동 4번/6번): 네이버 쪽과 완전히
+  // 같은 역할 — 별도 쿠키(kakao_link_token)로 서버가 들고 있는 카카오
+  // 연결 토큰을 대상으로 동작한다.
+  kakaoLoginEnabled: boolean
+  linkKakaoAccount: (password: string) => Promise<void>
+  cancelKakaoLink: () => Promise<void>
+  unlinkKakaoAccount: () => Promise<void>
 }
 
 async function parseJsonResponse(res: Response) {
@@ -61,18 +71,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [dailyQuestionLimit, setDailyQuestionLimit] = useState<number | null>(null)
   const [remainingQuestions, setRemainingQuestions] = useState<number | null>(null)
   const [naverLoginEnabled, setNaverLoginEnabled] = useState(false)
+  const [kakaoLoginEnabled, setKakaoLoginEnabled] = useState(false)
 
   type MeResponse = {
     user?: AuthUser | null
     dailyQuestionLimit?: number
     remainingQuestions?: number | null
     naverLoginEnabled?: boolean
+    kakaoLoginEnabled?: boolean
   }
   const applyMeResponse = useCallback((data: MeResponse) => {
     setUser(data.user ?? null)
     setDailyQuestionLimit(data.dailyQuestionLimit ?? null)
     setRemainingQuestions(data.remainingQuestions ?? null)
     setNaverLoginEnabled(data.naverLoginEnabled ?? false)
+    setKakaoLoginEnabled(data.kakaoLoginEnabled ?? false)
   }, [])
 
   useEffect(() => {
@@ -172,6 +185,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => {})
   }, [applyMeResponse])
 
+  // 지시서(누리AI 카카오 소셜 로그인 연동): linkNaverAccount/cancelNaverLink/
+  // unlinkNaverAccount와 완전히 같은 구조 — 카카오 전용 엔드포인트를 부른다.
+  const linkKakaoAccount = useCallback(async (password: string) => {
+    const res = await fetch('/api/auth/kakao/link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    })
+    const data = await parseJsonResponse(res)
+    setUser(data.user ?? null)
+    fetch('/api/auth/me')
+      .then((res) => res.json())
+      .then((meData: MeResponse) => applyMeResponse(meData))
+      .catch(() => {})
+  }, [applyMeResponse])
+
+  const cancelKakaoLink = useCallback(async () => {
+    await fetch('/api/auth/login?action=kakao-link-cancel', { method: 'POST' }).catch(() => {})
+  }, [])
+
+  const unlinkKakaoAccount = useCallback(async () => {
+    const res = await fetch('/api/auth/kakao/unlink', { method: 'POST' })
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
+    if (!res.ok) {
+      throw new Error(data.error || '연결 해제 중 오류가 발생했어요.')
+    }
+    fetch('/api/auth/me')
+      .then((res) => res.json())
+      .then((meData: MeResponse) => applyMeResponse(meData))
+      .catch(() => {})
+  }, [applyMeResponse])
+
   const deleteAccount = useCallback(async () => {
     const res = await fetch('/api/account/delete', { method: 'DELETE' })
     const data = (await res.json().catch(() => ({}))) as { error?: string }
@@ -200,6 +245,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         linkNaverAccount,
         cancelNaverLink,
         unlinkNaverAccount,
+        kakaoLoginEnabled,
+        linkKakaoAccount,
+        cancelKakaoLink,
+        unlinkKakaoAccount,
       }}
     >
       {children}
