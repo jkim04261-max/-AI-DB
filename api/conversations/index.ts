@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { ensureConversationsTables, sql, type ConversationRow } from '../_lib/db'
-import { getSessionUser } from '../_lib/auth'
+import { getSessionUser, requireVerifiedEmail } from '../_lib/auth'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const session = await getSessionUser(req)
@@ -8,6 +8,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(401).json({ error: '로그인이 필요해요.' })
     return
   }
+  if (!requireVerifiedEmail(session, res)) return
 
   try {
     await ensureConversationsTables()

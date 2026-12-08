@@ -6,7 +6,7 @@ import {
   type MessageAttachmentRow,
   type MessageRow,
 } from '../_lib/db'
-import { getSessionUser } from '../_lib/auth'
+import { getSessionUser, requireVerifiedEmail } from '../_lib/auth'
 import {
   GeminiApiError,
   GeminiConfigError,
@@ -188,6 +188,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(401).json({ error: '로그인이 필요해요.' })
     return
   }
+  if (!requireVerifiedEmail(session, res)) return
 
   const id = Number(req.query.id)
   if (!Number.isInteger(id)) {

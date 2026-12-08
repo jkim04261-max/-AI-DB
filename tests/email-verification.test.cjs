@@ -6,6 +6,27 @@
 const { bundle } = require('./bundle.cjs')
 const { mockRes, cookieHeaderFor, Tracker } = require('./helpers.cjs')
 
+// api/blob/upload.ts is bundled with '@vercel/blob/client' left external
+// (see tests/bundle.cjs) but, unlike '@vercel/postgres', nothing redirects
+// that require() at runtime — the real package isn't installed here. Since
+// the only thing this suite needs from that handler is the 403 it returns
+// *before* ever calling handleUpload (the email-verification gate), a
+// minimal stub is enough — following the same Module._resolveFilename
+// pattern as tests/setup-postgres-mock.cjs, scoped to this file only.
+const Module = require('module')
+const BLOB_CLIENT_VIRTUAL_ID = '\0@vercel/blob/client-mock'
+const originalResolveFilename = Module._resolveFilename
+Module._resolveFilename = function (request, ...rest) {
+  if (request === '@vercel/blob/client') return BLOB_CLIENT_VIRTUAL_ID
+  return originalResolveFilename.call(this, request, ...rest)
+}
+require.cache[BLOB_CLIENT_VIRTUAL_ID] = {
+  id: BLOB_CLIENT_VIRTUAL_ID,
+  filename: BLOB_CLIENT_VIRTUAL_ID,
+  loaded: true,
+  exports: { handleUpload: async () => ({}) },
+}
+
 async function run() {
   process.env.AUTH_SECRET = 'test-secret-for-ci-only'
   process.env.RESEND_API_KEY = 'fake-key-for-ci-only'
@@ -15,6 +36,10 @@ async function run() {
   const signupHandler = bundle('api/auth/signup.ts').default
   const loginHandler = bundle('api/auth/login.ts').default
   const meHandler = bundle('api/auth/me.ts').default
+  const characterHandler = bundle('api/character.ts').default
+  const conversationsHandler = bundle('api/conversations/index.ts').default
+  const conversationHandler = bundle('api/conversations/[id].ts').default
+  const blobUploadHandler = bundle('api/blob/upload.ts').default
 
   const t = new Tracker('email-verification')
 
@@ -235,6 +260,70 @@ async function run() {
     // 평범한 자격 증명 오류 흐름으로 처리됨을 확인한다.
     t.assert(res.statusCode === 401 || res.statusCode === 200, '기존 Gmail 계정은 재가입 없이 통상적인 로그인 흐름을 그대로 탄다')
     t.assert(mock.state.users.get(70).email_verified === true, '기존 계정은 email_verified가 여전히 true다(소급 재인증 요구 없음)')
+  }
+
+  // --- PR #178 후속 "이메일 인증 보안 강화" 5번: 미인증 계정은 AI
+  // 대화/AI 키우기/첨부파일 업로드를 서버에서도 차단한다(프런트 안내만
+  // 아니라 API 레벨에서) ---
+  mock.reset()
+  mock.seedUser(80, { email: 'unverified@naver.com', emailVerified: false })
+  mock.seedUser(81, { email: 'verified@naver.com', emailVerified: true })
+  {
+    const unverifiedCookie = cookieHeaderFor(auth, 80, 0, 'unverified@naver.com')
+    const verifiedCookie = cookieHeaderFor(auth, 81, 0, 'verified@naver.com')
+
+    let res = mockRes()
+    await characterHandler({ method: 'GET', headers: { cookie: unverifiedCookie } }, res)
+    t.assert(res.statusCode === 403, '미인증 계정은 api/character(AI 키우기)에서 403으로 차단된다')
+    t.assert(res.body && res.body.code === 'EMAIL_NOT_VERIFIED', '차단 응답에 EMAIL_NOT_VERIFIED 코드가 내려온다')
+
+    res = mockRes()
+    await characterHandler({ method: 'GET', headers: { cookie: verifiedCookie } }, res)
+    t.assert(res.statusCode === 200, '인증된 계정은 api/character를 정상적으로 이용할 수 있다')
+
+    res = mockRes()
+    await conversationsHandler({ method: 'GET', headers: { cookie: unverifiedCookie } }, res)
+    t.assert(res.statusCode === 403, '미인증 계정은 api/conversations(대화 목록)에서 403으로 차단된다')
+
+    res = mockRes()
+    await conversationsHandler({ method: 'GET', headers: { cookie: verifiedCookie } }, res)
+    t.assert(res.statusCode === 200, '인증된 계정은 api/conversations를 정상적으로 이용할 수 있다')
+
+    res = mockRes()
+    await conversationHandler({ method: 'GET', query: { id: '1' }, headers: { cookie: unverifiedCookie } }, res)
+    t.assert(res.statusCode === 403, '미인증 계정은 api/conversations/[id](메시지 전송·조회)에서 403으로 차단된다')
+
+    res = mockRes()
+    await blobUploadHandler({ method: 'POST', headers: { cookie: unverifiedCookie }, body: {} }, res)
+    t.assert(res.statusCode === 403, '미인증 계정은 첨부파일 업로드(api/blob/upload)에서 403으로 차단된다')
+  }
+
+  // --- 인증 완료 직후에는 쿠키를 새로 받지 않고도 바로 이용할 수 있다
+  // (email_verified는 쿠키가 아니라 매 요청마다 DB에서 조회한다) ---
+  mock.reset()
+  mock.seedUser(82, { email: 'justverified@naver.com', emailVerified: false })
+  {
+    const cookie = cookieHeaderFor(auth, 82, 0, 'justverified@naver.com')
+
+    let res = mockRes()
+    await characterHandler({ method: 'GET', headers: { cookie } }, res)
+    t.assert(res.statusCode === 403, '인증 전에는 기존 세션 쿠키로도 차단된다')
+
+    mock.state.users.get(82).email_verified = true
+
+    res = mockRes()
+    await characterHandler({ method: 'GET', headers: { cookie } }, res)
+    t.assert(res.statusCode === 200, '같은 쿠키라도 인증 완료 후에는 새 로그인 없이 즉시 이용할 수 있다')
+  }
+
+  // --- 관리자 권한 우회 여부: 관리자 이메일 판정은 email_verified와
+  // 무관하게(환경변수 ADMIN_EMAILS 기준) 그대로 동작해야 하므로, 이번
+  // 변경이 세션 페이로드에 emailVerified 필드를 추가한 것이 기존
+  // session.sub/session.email 사용처(관리자 판별 포함)를 깨지 않는지
+  // 확인한다 ---
+  {
+    const payload = auth.verifySession(cookieHeaderFor(auth, 81, 0, 'verified@naver.com').split('=')[1].split(';')[0])
+    t.assert(payload && payload.sub === 81 && payload.email === 'verified@naver.com', '세션 페이로드 형태(sub/email/tokenVersion)는 그대로 유지된다')
   }
 
   return t.summary()

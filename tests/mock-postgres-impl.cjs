@@ -101,10 +101,12 @@ function sql(strings, ...values) {
     return Promise.resolve({ rows: [] })
   }
 
-  // --- auth.ts: token_version lookup ---
-  if (has(text, 'SELECT token_version FROM users')) {
+  // --- auth.ts: getSessionUser's token_version + email_verified lookup ---
+  if (has(text, 'SELECT token_version, email_verified FROM users')) {
     const u = state.users.get(values[0])
-    return Promise.resolve({ rows: u ? [{ token_version: u.token_version }] : [] })
+    return Promise.resolve({
+      rows: u ? [{ token_version: u.token_version, email_verified: u.email_verified }] : [],
+    })
   }
 
   // --- login.ts ---
