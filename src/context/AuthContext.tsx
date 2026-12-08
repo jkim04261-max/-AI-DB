@@ -40,7 +40,8 @@ interface AuthContextValue {
   // 로그인하거나 안전한 추가 본인확인 절차를 완료한 후 네이버 계정을
   // 연결"): 네이버 콜백이 돌려준 linkToken과 그 계정의 실제 비밀번호를
   // 함께 보낸다.
-  linkNaverAccount: (linkToken: string, password: string) => Promise<void>
+  linkNaverAccount: (password: string) => Promise<void>
+  cancelNaverLink: () => Promise<void>
   unlinkNaverAccount: () => Promise<void>
 }
 
@@ -134,11 +135,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { message: data.message || '인증 메일을 다시 보냈어요.' }
   }, [])
 
-  const linkNaverAccount = useCallback(async (linkToken: string, password: string) => {
+  // 지시서(PR #180 후속 "네이버 간편 로그인 보안 강화" 2번 "URL 주소창
+  // 토큰 노출 방지"): 연결 토큰은 더 이상 프런트가 들고 있지 않는다 —
+  // 서버가 HttpOnly 쿠키로만 들고 있다가 이 요청의 Cookie 헤더로 자동
+  // 전달한다. 프런트가 넘기는 건 비밀번호뿐이다.
+  const linkNaverAccount = useCallback(async (password: string) => {
     const res = await fetch('/api/auth/naver/link', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: linkToken, password }),
+      body: JSON.stringify({ password }),
     })
     const data = await parseJsonResponse(res)
     setUser(data.user ?? null)
@@ -147,6 +152,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((meData: MeResponse) => applyMeResponse(meData))
       .catch(() => {})
   }, [applyMeResponse])
+
+  // 지시서(2번 "계정 연결 완료 또는 취소 시 임시 인증 정보 삭제"): 연결
+  // 확인 화면의 "취소하고 돌아가기"가 호출 — 실패해도(네트워크 오류 등)
+  // 어차피 화면은 로그인 폼으로 돌아가므로 에러를 던지지 않는다.
+  const cancelNaverLink = useCallback(async () => {
+    await fetch('/api/auth/login?action=naver-link-cancel', { method: 'POST' }).catch(() => {})
+  }, [])
 
   const unlinkNaverAccount = useCallback(async () => {
     const res = await fetch('/api/auth/naver/unlink', { method: 'POST' })
@@ -186,6 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         resendVerificationEmail,
         naverLoginEnabled,
         linkNaverAccount,
+        cancelNaverLink,
         unlinkNaverAccount,
       }}
     >

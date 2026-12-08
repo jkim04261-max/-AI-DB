@@ -278,16 +278,19 @@ test.describe('네이버 간편 로그인 버튼', () => {
 
 // 지시서(6번 "기존 이메일 계정과 이메일이 동일한 경우 ... 자동으로
 // 연결·병합하지 않는다 / 안전한 추가 본인확인 절차를 완료한 후 네이버
-// 계정을 연결"): 네이버 콜백이 naverLinkToken을 들고 돌려보냈을 때
-// 로그인 화면이 보여주는 "비밀번호 확인 후 연결" 전용 화면.
+// 계정을 연결" / PR #180 후속 "네이버 간편 로그인 보안 강화" 2번 "URL
+// 주소창 토큰 노출 방지"): 네이버 콜백은 더 이상 토큰 원문을 쿼리로
+// 돌려주지 않는다 — `naverLink=1` 플래그만 보고 화면을 전환하고, 실제
+// 토큰은 서버가 HttpOnly 쿠키로 들고 있다고 가정한다(e2e 환경에서는
+// page.route로 /api/auth/naver/link 요청 바디를 직접 들여다볼 수
+// 있으므로, "바디에 비밀번호만 있고 토큰 값은 없다"는 것으로 검증한다).
 test.describe('네이버 계정 연결 확인 화면', () => {
-  test('naverLinkToken으로 돌아오면 일반 로그인 폼 대신 비밀번호 확인 화면을 보여주고, 성공 시 홈으로 이동한다', async ({ page }) => {
+  test('naverLink=1로 돌아오면 일반 로그인 폼 대신 비밀번호 확인 화면을 보여주고, 성공 시 홈으로 이동한다', async ({ page }) => {
     await failUnmockedApiCalls(page)
     await mockMe(page, { user: null, naverLoginEnabled: true })
-    let linkedWithToken: string | undefined
+    let linkRequestBody: Record<string, unknown> | undefined
     await page.route('**/api/auth/naver/link', async (route) => {
-      const body = route.request().postDataJSON() as { token?: string; password?: string }
-      linkedWithToken = body.token
+      linkRequestBody = route.request().postDataJSON() as Record<string, unknown>
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -306,7 +309,7 @@ test.describe('네이버 계정 연결 확인 화면', () => {
     })
     await mockEmptyCharacters(page)
 
-    await page.goto('/login?naverLinkToken=fake-link-token')
+    await page.goto('/login?naverLink=1')
 
     await expect(page.getByText('네이버 계정 연결')).toBeVisible()
     await expect(page.getByPlaceholder('이메일')).toHaveCount(0)
@@ -314,7 +317,25 @@ test.describe('네이버 계정 연결 확인 화면', () => {
     await page.getByRole('button', { name: '비밀번호 확인하고 연결하기' }).click()
 
     await expect(page).toHaveURL('/')
-    expect(linkedWithToken).toBe('fake-link-token')
+    expect(linkRequestBody).toEqual({ password: 'correct-password' })
+  })
+
+  test('"취소하고 돌아가기"를 누르면 취소 API를 호출하고 로그인 화면으로 돌아간다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true })
+    let cancelCalled = false
+    await page.route('**/api/auth/login*', async (route) => {
+      cancelCalled = true
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ cancelled: true }) })
+    })
+
+    await page.goto('/login?naverLink=1')
+    await expect(page.getByText('네이버 계정 연결')).toBeVisible()
+    await page.getByRole('button', { name: '취소하고 돌아가기' }).click()
+
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.getByPlaceholder('이메일')).toBeVisible()
+    expect(cancelCalled).toBe(true)
   })
 
   test('naverError 코드가 붙어 돌아오면 한국어 안내 문구를 보여준다', async ({ page }) => {

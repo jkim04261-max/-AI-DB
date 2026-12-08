@@ -187,6 +187,48 @@ export function ensureUserIdentitiesTable() {
   return userIdentitiesTableReady
 }
 
+let naverLinkTokensTableReady: Promise<unknown> | null = null
+
+// 지시서(PR #180 후속 "네이버 간편 로그인 보안 강화" 1번 "naverLinkToken
+// 일회성 사용 보장"): 이메일이 같은 기존 계정을 발견했을 때 발급하는
+// "연결 확인" 토큰 — password_reset_tokens/email_verification_tokens와
+// 완전히 같은 원칙(해시만 저장, used_at으로 1회성 보장, expires_at으로
+// 유효기간 보장)이지만 완전히 별도 테이블이다. provider_user_id/email은
+// 토큰을 실제로 쓸 때(handleNaverLink) 비밀번호 확인 대상 계정과 연결할
+// 네이버 식별자를 다시 조회하지 않고 바로 쓰기 위한 스냅샷이다.
+export function ensureNaverLinkTokensTable() {
+  if (!naverLinkTokensTableReady) {
+    naverLinkTokensTableReady = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS naver_link_tokens (
+          id SERIAL PRIMARY KEY,
+          token_hash TEXT NOT NULL,
+          provider_user_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          used_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS naver_link_tokens_token_hash_idx
+          ON naver_link_tokens (token_hash)
+      `
+      // 만료된 토큰 정리(지시서 "만료된 토큰 정리 기능 적용")에 쓰는
+      // 인덱스 — issueNaverLinkToken이 발급할 때마다 오래된 만료 행을
+      // 지우는 쿼리가 이 인덱스를 탄다.
+      await sql`
+        CREATE INDEX IF NOT EXISTS naver_link_tokens_expires_at_idx
+          ON naver_link_tokens (expires_at)
+      `
+    })().catch((err) => {
+      naverLinkTokensTableReady = null
+      throw err
+    })
+  }
+  return naverLinkTokensTableReady
+}
+
 let conversationsTablesReady: Promise<unknown> | null = null
 
 export function ensureConversationsTables() {
@@ -815,6 +857,16 @@ export interface UserIdentityRow {
   email: string | null
   created_at: string
   last_login_at: string
+}
+
+export interface NaverLinkTokenRow {
+  id: number
+  token_hash: string
+  provider_user_id: string
+  email: string
+  expires_at: string
+  used_at: string | null
+  created_at: string
 }
 
 export interface PasswordResetTokenRow {

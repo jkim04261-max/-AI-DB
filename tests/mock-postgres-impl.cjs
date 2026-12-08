@@ -23,6 +23,8 @@ const state = {
   rateLimitHits: [], // { key, created_at }
   userIdentities: [], // { id, user_id, provider, provider_user_id, email, last_login_at }
   nextUserIdentityId: 1,
+  naverLinkTokens: [], // { id, token_hash, provider_user_id, email, expires_at, used_at, created_at }
+  nextNaverLinkTokenId: 1,
   characters: [], // { id, user_id, companion_type, stage, custom_profession_label, focus_percent }
   knowledgeEntries: [], // { id, user_id, character_id, profession, custom_profession_label, title, original_content, final_content, verification_status, verification_explanation, client_request_id, source, mission_type, age_tier_at_save, knowledge_category }
   characterMessages: [], // { id, user_id, character_id, speaker, source, content, verification_status, knowledge_entry_id }
@@ -75,6 +77,8 @@ function reset() {
   state.rateLimitHits = []
   state.userIdentities = []
   state.nextUserIdentityId = 1
+  state.naverLinkTokens = []
+  state.nextNaverLinkTokenId = 1
   state.characters = []
   state.knowledgeEntries = []
   state.characterMessages = []
@@ -102,6 +106,15 @@ function sql(strings, ...values) {
   state.calls.push(text.slice(0, 90))
 
   if (has(text, 'CREATE TABLE') || has(text, 'ALTER TABLE') || has(text, 'CREATE INDEX') || has(text, 'CREATE UNIQUE INDEX')) {
+    return Promise.resolve({ rows: [] })
+  }
+
+  // --- naverLinkToken.ts: claimNaverLinkTokenAndLink's transaction
+  // control statements — the mock has no real transaction isolation
+  // (every mock call runs synchronously to completion before yielding),
+  // so these are no-ops; the atomicity guarantee under test is that the
+  // claiming UPDATE below only ever lets one caller through.
+  if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') {
     return Promise.resolve({ rows: [] })
   }
 
@@ -1426,7 +1439,62 @@ function sql(strings, ...values) {
     return Promise.resolve({ rows: [] })
   }
 
+  // --- api/_lib/naverLinkToken.ts ---
+  if (has(text, 'INSERT INTO naver_link_tokens')) {
+    const [tokenHash, providerUserId, email, expiresAt] = values
+    state.naverLinkTokens.push({
+      id: state.nextNaverLinkTokenId++,
+      token_hash: tokenHash,
+      provider_user_id: providerUserId,
+      email,
+      expires_at: expiresAt,
+      used_at: null,
+      created_at: new Date().toISOString(),
+    })
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'SELECT provider_user_id, email FROM naver_link_tokens')) {
+    const [tokenHash] = values
+    const row = state.naverLinkTokens.find(
+      (r) => r.token_hash === tokenHash && r.used_at === null && new Date(r.expires_at).getTime() > Date.now(),
+    )
+    return Promise.resolve({ rows: row ? [{ provider_user_id: row.provider_user_id, email: row.email }] : [] })
+  }
+  if (has(text, 'UPDATE naver_link_tokens') && has(text, 'SET used_at = now()')) {
+    const [tokenHash] = values
+    const row = state.naverLinkTokens.find(
+      (r) => r.token_hash === tokenHash && r.used_at === null && new Date(r.expires_at).getTime() > Date.now(),
+    )
+    if (!row) return Promise.resolve({ rows: [] })
+    row.used_at = new Date().toISOString()
+    return Promise.resolve({ rows: [{ provider_user_id: row.provider_user_id, email: row.email }] })
+  }
+  if (has(text, 'DELETE FROM naver_link_tokens') && has(text, 'token_hash =') && has(text, 'used_at IS NULL')) {
+    const [tokenHash] = values
+    state.naverLinkTokens = state.naverLinkTokens.filter((r) => !(r.token_hash === tokenHash && r.used_at === null))
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'DELETE FROM naver_link_tokens') && has(text, 'expires_at <')) {
+    const [cutoff] = values
+    state.naverLinkTokens = state.naverLinkTokens.filter((r) => new Date(r.expires_at).getTime() >= new Date(cutoff).getTime())
+    return Promise.resolve({ rows: [] })
+  }
+
   throw new Error(`mock-postgres: unhandled statement: ${text}`)
+}
+
+// api/_lib/naverLinkToken.ts's claimNaverLinkTokenAndLink uses the real
+// @vercel/postgres pool's `.connect()` to run BEGIN/COMMIT/ROLLBACK on one
+// connection — the mock has no real connection pool, so this just hands
+// back the same single-call `sql` function wrapped as a "client". Since
+// every mock call here resolves synchronously with no real I/O in
+// between, there's nothing to isolate; the atomicity under test is the
+// claiming UPDATE's own WHERE used_at IS NULL condition.
+sql.connect = async function connect() {
+  return {
+    sql,
+    release() {},
+  }
 }
 
 module.exports = { sql, seedUser, seedConversation, setFakeDate, reset, state }

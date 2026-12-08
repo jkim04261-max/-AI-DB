@@ -142,6 +142,34 @@ export function buildClearedOAuthStateCookie(): string {
   return buildSetCookie(OAUTH_STATE_COOKIE, '', 0)
 }
 
+// 지시서(PR #180 후속 "네이버 간편 로그인 보안 강화" 2번 "URL 주소창
+// 토큰 노출 방지"): 이메일이 같은 기존 계정을 발견했을 때 발급하는
+// 연결 확인용 원문 토큰을 더 이상 /login?naverLinkToken=... 쿼리로
+// 내려보내지 않고, OAuth state 쿠키와 똑같은 HttpOnly/Secure/
+// SameSite=Lax/10분짜리 쿠키에 담아 전달한다 — 주소창·방문 기록·
+// Referrer·서버 접근 로그 어디에도 원문 토큰이 남지 않는다. 쿠키는
+// HttpOnly라 페이지 JS(및 XSS)가 읽을 수 없고, 연결을 완료하려면
+// 그 계정의 실제 비밀번호까지 함께 와야 하므로(handleNaverLink) 쿠키
+// 하나만으로는(CSRF로 자동 전송되더라도) 연결이 끝나지 않는다 —
+// "세션 바인딩"은 비밀번호 확인이, "CSRF 방어"는 이 비밀번호 확인
+// 요건 자체가 맡는다.
+export const NAVER_LINK_TOKEN_COOKIE = 'naver_link_token'
+const NAVER_LINK_TOKEN_MAX_AGE_SECONDS = 10 * 60 // 10 minutes — DB 쪽 토큰 유효기간과 동일
+
+export function readNaverLinkTokenCookie(req: IncomingMessage): string | undefined {
+  const header = req.headers.cookie
+  if (!header) return undefined
+  return parseCookieHeader(header)[NAVER_LINK_TOKEN_COOKIE]
+}
+
+export function buildNaverLinkTokenCookie(token: string): string {
+  return buildSetCookie(NAVER_LINK_TOKEN_COOKIE, token, NAVER_LINK_TOKEN_MAX_AGE_SECONDS)
+}
+
+export function buildClearedNaverLinkTokenCookie(): string {
+  return buildSetCookie(NAVER_LINK_TOKEN_COOKIE, '', 0)
+}
+
 // Beyond the signature/expiry check in verifySession, this also confirms
 // the cookie's tokenVersion still matches the user's *current* token_version
 // in the DB. api/auth/reset-password.ts bumps that column on every

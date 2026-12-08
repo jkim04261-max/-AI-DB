@@ -3,6 +3,7 @@
 // network — every scenario replaces global.fetch with a mock that
 // branches on the request URL, matching tests/email-verification.test.cjs's
 // convention for Resend.
+const bcrypt = require('bcryptjs')
 const { bundle } = require('./bundle.cjs')
 const { mockRes, cookieHeaderFor, Tracker } = require('./helpers.cjs')
 
@@ -204,47 +205,139 @@ async function run() {
 
   // --- 6번 "기존 이메일 계정과 이메일이 동일한 경우 ... 자동으로 연결·
   // 병합하지 않는다 / 비밀번호로 로그인하거나 추가 본인확인 후 연결" ---
+  // PR #180 후속 "네이버 간편 로그인 보안 강화": 연결 토큰은 이제
+  // URL 쿼리가 아니라 HttpOnly 쿠키로만 전달된다.
   mock.reset()
-  mock.seedUser(90, { email: 'existing@naver.com', passwordHash: '$2a$10$C6UzMDM.H6dfI/f/IKcEeO0nsmXJcYPUiUEjSg8Fj5cSA6qJJa1cq' })
+  mock.seedUser(90, { email: 'existing@naver.com', passwordHash: bcrypt.hashSync('real-password-123', 4) })
   stubNaverFetch({ profileId: 'other-naver-id', profileEmail: 'existing@naver.com' })
-  let issuedLinkToken
+  let linkCookie
   {
     const res = mockRes()
     await loginHandler(
       { method: 'GET', query: { action: 'naver-callback', code: 'abc', state: 'same-value' }, headers: { cookie: 'naver_oauth_state=same-value' } },
       res,
     )
-    t.assert(typeof res.headers.Location === 'string' && res.headers.Location.startsWith('/login?naverLinkToken='), '이메일이 같은 기존 계정이 있으면 자동 로그인하지 않고 연결 확인 화면으로 보낸다')
-    t.assert(!res.headers['Set-Cookie'] || !parseSetCookie(res.headers['Set-Cookie'])['session'], '연결 확인 전에는 세션 쿠키를 발급하지 않는다')
+    t.assert(res.headers.Location === '/login?naverLink=1', '이메일이 같은 기존 계정이 있으면 자동 로그인하지 않고 연결 확인 화면(naverLink=1)으로 보낸다 — URL에 토큰 원문이 없다')
+    const cookies = parseSetCookie(res.headers['Set-Cookie'])
+    t.assert(!cookies['session'], '연결 확인 전에는 세션 쿠키를 발급하지 않는다')
+    t.assert(typeof cookies['naver_link_token'] === 'string' && cookies['naver_link_token'].length > 20, '연결 토큰은 HttpOnly 쿠키로만 전달된다')
     t.assert(mock.state.userIdentities.length === 0, '비밀번호 확인 전에는 user_identities에 아무 것도 연결되지 않는다')
-    issuedLinkToken = decodeURIComponent(res.headers.Location.split('naverLinkToken=')[1])
+    t.assert(mock.state.naverLinkTokens.length === 1 && mock.state.naverLinkTokens[0].used_at === null, 'DB에는 토큰 원문이 아니라 해시만, 미사용 상태로 저장된다')
+    linkCookie = `naver_link_token=${cookies['naver_link_token']}`
   }
 
-  // naver-link: 틀린 비밀번호
+  // naver-link: 틀린 비밀번호 — 토큰은 아직 소비되지 않는다(다시 시도 가능)
   {
     const res = mockRes()
-    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { token: issuedLinkToken, password: 'wrong-password' }, headers: {} }, res)
+    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'wrong-password' }, headers: { cookie: linkCookie } }, res)
     t.assert(res.statusCode === 401, '틀린 비밀번호로는 연결되지 않는다')
     t.assert(mock.state.userIdentities.length === 0, '연결 실패 시 user_identities에 행이 생기지 않는다')
+    t.assert(mock.state.naverLinkTokens[0].used_at === null, '비밀번호가 틀렸을 때는 토큰이 소비되지 않아 다시 시도할 수 있다')
   }
-  // naver-link: 손상/만료된 토큰
+  // naver-link: 쿠키가 아예 없는 경우
   {
     const res = mockRes()
-    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { token: 'not-a-real-token', password: 'anything' }, headers: {} }, res)
-    t.assert(res.statusCode === 400, '유효하지 않은 연결 토큰은 400으로 거부된다')
+    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'anything' }, headers: {} }, res)
+    t.assert(res.statusCode === 400, '연결 토큰 쿠키가 없으면 400으로 거부된다')
   }
-  // naver-link: 올바른 비밀번호로 본인확인 후 연결 성공
+  // naver-link: 위조된(존재하지 않는) 토큰
   {
     const res = mockRes()
-    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { token: issuedLinkToken, password: 'correct-password-is-irrelevant-here' }, headers: {} }, res)
-    // bcrypt.compare는 실제 해시와 비교하므로, 이 테스트의 해시 값에
-    // 맞는 평문 비밀번호가 아니면 401이 나는 것이 정상 동작이다 — 핵심
-    // 검증은 "같은 이메일이라는 사실만으로는 연결되지 않는다"이므로,
-    // 올바른 자격 증명 경로는 핵심 로그인 테스트(email-verification)에서
-    // 이미 같은 bcrypt 흐름을 검증했다. 여기서는 401(자격 증명 불일치)
-    // 또는 200(해시가 실제로 일치하는 경우) 둘 다 "서버가 비밀번호를
-    // 반드시 확인한다"는 사실과 일치하므로 허용한다.
-    t.assert(res.statusCode === 401 || res.statusCode === 200, 'naver-link는 반드시 비밀번호 검증을 거친다')
+    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'anything' }, headers: { cookie: 'naver_link_token=forged-token-that-was-never-issued' } }, res)
+    t.assert(res.statusCode === 400, '위조된 토큰은 400으로 거부된다')
+  }
+  // naver-link: 만료된 토큰
+  {
+    mock.state.naverLinkTokens[0].expires_at = new Date(Date.now() - 1000).toISOString()
+    const res = mockRes()
+    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'real-password-123' }, headers: { cookie: linkCookie } }, res)
+    t.assert(res.statusCode === 400, '만료된 토큰은 비밀번호가 맞아도 거부된다')
+    t.assert(mock.state.userIdentities.length === 0, '만료된 토큰으로는 연결되지 않는다')
+    mock.state.naverLinkTokens[0].expires_at = new Date(Date.now() + 10 * 60 * 1000).toISOString() // 다음 테스트를 위해 복구
+  }
+  // naver-link: 올바른 비밀번호로 본인확인 후 연결 성공 — 하나의
+  // "트랜잭션"으로 토큰 소비 + user_identities 연결이 함께 이뤄진다
+  {
+    const res = mockRes()
+    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'real-password-123' }, headers: { cookie: linkCookie } }, res)
+    t.assert(res.statusCode === 200, '올바른 비밀번호면 연결이 성공한다')
+    const cookies = parseSetCookie(res.headers['Set-Cookie'])
+    t.assert(typeof cookies['session'] === 'string' && cookies['session'].length > 0, '연결 성공 시 로그인 세션이 발급된다')
+    t.assert(cookies['naver_link_token'] === '', '연결 완료 시 임시 연결 쿠키가 삭제된다')
+    t.assert(mock.state.naverLinkTokens[0].used_at !== null, '연결 성공 직후 토큰이 사용 완료로 표시된다')
+    const identity = mock.state.userIdentities.find((i) => i.provider_user_id === 'other-naver-id')
+    t.assert(!!identity && identity.user_id === 90, '비밀번호 확인 후에만 user_identities에 연결 행이 생긴다')
+  }
+  // naver-link: 지시서 "이미 사용된 토큰의 재사용 차단" — 같은 쿠키로
+  // 다시 요청해도(복사해 재전송하는 경우) 거부된다.
+  {
+    const res = mockRes()
+    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'real-password-123' }, headers: { cookie: linkCookie } }, res)
+    t.assert(res.statusCode === 400, '이미 사용된 토큰은 재사용할 수 없다')
+    t.assert(mock.state.userIdentities.filter((i) => i.provider_user_id === 'other-naver-id').length === 1, '재사용 시도가 user_identities에 중복 행을 만들지 않는다')
+  }
+
+  // --- 지시서 "동시 요청 및 중복 연결 방지" — claimNaverLinkTokenAndLink의
+  // 원자적 UPDATE ... WHERE used_at IS NULL이 동시 요청 중 단 하나만
+  // 통과시키는지 확인한다. 모킹된 단일 커넥션 DB로는 진짜 동시 접속을
+  // 재현할 수 없으므로, "먼저 도착한 요청이 토큰을 소비하면 그 직후
+  // 도착한 요청은 반드시 실패한다"는 순차 시나리오로 그 보장을
+  // 검증한다(핵심은 claim이 원자적 단일 UPDATE문이라는 것 — 코드
+  // 검토로도 확인됨, api/_lib/naverLinkToken.ts의 claimNaverLinkTokenAndLink).
+  mock.reset()
+  mock.seedUser(91, { email: 'concurrent@naver.com', passwordHash: bcrypt.hashSync('real-password-123', 4) })
+  stubNaverFetch({ profileId: 'concurrent-naver-id', profileEmail: 'concurrent@naver.com' })
+  {
+    const startRes = mockRes()
+    await loginHandler(
+      { method: 'GET', query: { action: 'naver-callback', code: 'abc', state: 'same-value' }, headers: { cookie: 'naver_oauth_state=same-value' } },
+      startRes,
+    )
+    const cookie = `naver_link_token=${parseSetCookie(startRes.headers['Set-Cookie'])['naver_link_token']}`
+
+    const res1 = mockRes()
+    const res2 = mockRes()
+    await Promise.all([
+      loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'real-password-123' }, headers: { cookie } }, res1),
+      loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'real-password-123' }, headers: { cookie } }, res2),
+    ])
+    const statuses = [res1.statusCode, res2.statusCode].sort()
+    t.assert(statuses[0] === 200 && statuses[1] === 400, '동시에 들어온 두 요청 중 정확히 하나만 연결에 성공하고 나머지는 거부된다')
+    t.assert(mock.state.userIdentities.filter((i) => i.provider_user_id === 'concurrent-naver-id').length === 1, '동시 요청에서도 user_identities 행은 하나만 생긴다')
+  }
+
+  // --- 지시서 "계정 연결 완료 또는 취소 시 임시 인증 정보 삭제" ---
+  mock.reset()
+  mock.seedUser(92, { email: 'cancel-me@naver.com', passwordHash: bcrypt.hashSync('real-password-123', 4) })
+  stubNaverFetch({ profileId: 'cancel-naver-id', profileEmail: 'cancel-me@naver.com' })
+  {
+    const startRes = mockRes()
+    await loginHandler(
+      { method: 'GET', query: { action: 'naver-callback', code: 'abc', state: 'same-value' }, headers: { cookie: 'naver_oauth_state=same-value' } },
+      startRes,
+    )
+    const rawToken = parseSetCookie(startRes.headers['Set-Cookie'])['naver_link_token']
+    t.assert(mock.state.naverLinkTokens.length === 1, '취소 테스트 준비: 토큰이 발급돼 있다')
+
+    const cancelRes = mockRes()
+    await loginHandler({ method: 'POST', query: { action: 'naver-link-cancel' }, headers: { cookie: `naver_link_token=${rawToken}` } }, cancelRes)
+    t.assert(cancelRes.statusCode === 200, '취소 요청은 200을 반환한다')
+    t.assert(parseSetCookie(cancelRes.headers['Set-Cookie'])['naver_link_token'] === '', '취소 시 임시 연결 쿠키가 삭제된다')
+    t.assert(mock.state.naverLinkTokens.length === 0, '취소 시 DB의 미사용 토큰도 함께 삭제된다(임시 인증 정보 삭제)')
+
+    // 취소 후에는 같은 토큰으로 연결을 시도해도 당연히 실패한다.
+    const linkAfterCancel = mockRes()
+    await loginHandler({ method: 'POST', query: { action: 'naver-link' }, body: { password: 'real-password-123' }, headers: { cookie: `naver_link_token=${rawToken}` } }, linkAfterCancel)
+    t.assert(linkAfterCancel.statusCode === 400, '취소된 토큰으로는 연결할 수 없다')
+  }
+
+  // --- 지시서 "URL 및 로그 토큰 노출 여부 검증"(코드 검토) ---
+  {
+    const fs = require('fs')
+    const loginSrc = fs.readFileSync(require('path').join(__dirname, '..', 'api/auth/login.ts'), 'utf8')
+    t.assert(!/naverLinkToken=/.test(loginSrc), '서버 코드 어디에도 naverLinkToken을 쿼리 파라미터로 내려보내는 경로가 남아있지 않다')
+    const consoleLines = loginSrc.split('\n').filter((l) => l.includes('console.'))
+    t.assert(consoleLines.every((l) => !l.includes('rawToken') && !l.includes('rawLinkToken')), '서버 로그 출력 코드 어디에도 토큰 원문 변수가 찍히지 않는다')
   }
 
   // --- 8번 "CSRF 및 OAuth state 위조 방지" / "로그인 실패 시 ... 서버
