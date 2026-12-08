@@ -20,7 +20,7 @@ const NAVER_ERROR_MESSAGES: Record<string, string> = {
 }
 
 export default function LoginPage() {
-  const { login, naverLoginEnabled, linkNaverAccount } = useAuth()
+  const { login, naverLoginEnabled, linkNaverAccount, cancelNaverLink } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [email, setEmail] = useState('')
@@ -33,13 +33,14 @@ export default function LoginPage() {
   )
   const [submitting, setSubmitting] = useState(false)
 
-  // 지시서(6번 "기존 이메일 계정과 이메일이 동일한 경우 ... 비밀번호로
-  // 로그인하거나 안전한 추가 본인확인 절차를 완료한 후 네이버 계정을
-  // 연결"): 네이버 콜백이 이 토큰을 들고 돌아오면, 평소 로그인 폼
-  // 대신 "비밀번호 확인 후 연결" 전용 화면을 보여준다.
-  const naverLinkToken = searchParams.get('naverLinkToken')
+  // 지시서(PR #180 후속 "네이버 간편 로그인 보안 강화" 2번 "URL 주소창
+  // 토큰 노출 방지"): 네이버 콜백은 이제 토큰 원문이 아니라 플래그만
+  // 쿼리로 돌려준다(`naverLink=1`) — 실제 토큰은 서버가 HttpOnly 쿠키로
+  // 들고 있으므로 프런트는 그 값을 아예 모른다.
+  const naverLink = searchParams.get('naverLink') === '1'
   const [linkPassword, setLinkPassword] = useState('')
   const [linkSubmitting, setLinkSubmitting] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -57,11 +58,10 @@ export default function LoginPage() {
 
   const handleLinkSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!naverLinkToken) return
     setError(null)
     setLinkSubmitting(true)
     try {
-      await linkNaverAccount(naverLinkToken, linkPassword)
+      await linkNaverAccount(linkPassword)
       navigate('/')
     } catch (err) {
       setError(err instanceof Error ? err.message : '계정 연결 중 오류가 발생했어요.')
@@ -70,7 +70,16 @@ export default function LoginPage() {
     }
   }
 
-  if (naverLinkToken) {
+  const handleCancelLink = async () => {
+    setCancelling(true)
+    try {
+      await cancelNaverLink()
+    } finally {
+      navigate('/login', { replace: true })
+    }
+  }
+
+  if (naverLink) {
     return (
       <div className="mx-auto flex max-w-sm flex-col items-center gap-6 px-4 py-14">
         <img src="/assets/logo.png" alt="누리AI 로고" width={48} height={48} className="h-12 w-12 rounded-2xl object-contain" />
@@ -98,9 +107,14 @@ export default function LoginPage() {
             {linkSubmitting ? '연결 중...' : '비밀번호 확인하고 연결하기'}
           </button>
         </form>
-        <Link to="/login" className="text-sm font-medium text-indigo-600 hover:underline">
+        <button
+          type="button"
+          onClick={handleCancelLink}
+          disabled={cancelling}
+          className="text-sm font-medium text-indigo-600 hover:underline disabled:opacity-60"
+        >
           취소하고 돌아가기
-        </Link>
+        </button>
       </div>
     )
   }

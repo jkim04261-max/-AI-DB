@@ -1,76 +1,140 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { randomBytes, createHash } from 'node:crypto'
+import type { VercelPoolClient } from '@vercel/postgres'
+import { sql, ensureNaverLinkTokensTable } from './db'
 
-// 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 6번
-// "기존 이메일 회원과 이메일이 동일한 경우 ... 이메일 주소가 같다는
-// 이유만으로 기존 계정을 자동 연결하거나 병합하지 않는다 / 기존 이메일
-// 계정에 로그인하거나 안전한 추가 본인확인 절차를 완료한 후 네이버
-// 계정을 연결하도록 구현한다"): 네이버 OAuth 콜백이 "이미 같은 이메일로
-// 가입된 계정이 있다"는 것을 발견했을 때, 그 자리에서 바로 로그인시키지
-// 않고 이 짧은 수명의 서명 토큰을 발급해 프런트로 돌려준다. 사용자가
-// 그 화면에서 기존 계정의 비밀번호를 직접 입력해 본인임을 증명해야만
-// (api/auth/login.ts의 ?action=naver-link) 이 토큰이 실제로 소비돼
-// user_identities에 연결 행이 생긴다 — api/_lib/objectiveQuizToken.ts와
-// 완전히 같은 "AUTH_SECRET에서 목적별로 다른 레이블로 파생한 HMAC 키로
-// 서명" 패턴이지만 서로 다른 토큰이라 바꿔 쓸 수 없다.
-const TOKEN_TTL_MS = 10 * 60 * 1000 // 10분 — OAuth state 쿠키와 동일한 수명
+// 지시서(PR #180 후속 "네이버 간편 로그인 보안 강화" 1번 "naverLinkToken
+// 일회성 사용 보장"): 이전 버전은 state 없는(stateless) HMAC 서명
+// 토큰이라 유효기간 안에서는 몇 번이든 재사용할 수 있었다 — 이 파일은
+// password_reset_tokens/email_verification_tokens와 완전히 같은 DB
+// 기반 1회성 토큰으로 다시 짰다. 원문 토큰은 발급 시 한 번만 메모리에
+// 존재하고, DB에는 SHA-256 해시만 저장한다(지시서 "토큰 원문은 DB에
+// 저장하지 않도록 설계").
+const TOKEN_TTL_MS = 10 * 60 * 1000 // 10분 — naver_link_token 쿠키와 동일한 수명
+// 만료된 지 이만큼 지난 행은 완전히 불필요하다고 보고 정리한다(지시서
+// "만료된 토큰 정리 기능 적용") — used_at 여부와 무관하게 지운다.
+const CLEANUP_AFTER_EXPIRY_MS = 24 * 60 * 60 * 1000 // 1일
+
+function hashToken(rawToken: string): string {
+  return createHash('sha256').update(rawToken).digest('hex')
+}
 
 export interface NaverLinkTokenPayload {
   providerUserId: string
   email: string
 }
 
-function getAuthSecret(): string {
-  const secret = process.env.AUTH_SECRET
-  if (!secret) {
-    throw new Error('AUTH_SECRET_MISSING')
-  }
-  return secret
-}
-
-function getTokenSecret(): string {
-  return createHmac('sha256', getAuthSecret()).update('naver-link-token-v1').digest('base64url')
-}
-
-function sign(data: string): string {
-  return createHmac('sha256', getTokenSecret()).update(data).digest('base64url')
-}
-
-export function signNaverLinkToken(payload: NaverLinkTokenPayload): string {
-  const body = { ...payload, exp: Date.now() + TOKEN_TTL_MS }
-  const data = Buffer.from(JSON.stringify(body)).toString('base64url')
-  return `${data}.${sign(data)}`
-}
-
-export function verifyNaverLinkToken(token: unknown): NaverLinkTokenPayload | null {
-  if (typeof token !== 'string') return null
-  const [data, signature] = token.split('.')
-  if (!data || !signature) return null
-
-  let expectedSignature: string
+// 지시서("동시 요청 및 중복 연결 방지"): 발급마다 만료된 지 오래된 행을
+// 지운다 — 매 요청마다 별도 크론 없이도 테이블이 무한정 쌓이지 않는다.
+// 실패해도(아주 드문 일시적 DB 오류) 발급 자체를 막을 이유는 없으므로
+// best-effort로만 처리한다.
+async function cleanupExpiredTokens(): Promise<void> {
   try {
-    expectedSignature = sign(data)
-  } catch {
-    return null
+    const cutoff = new Date(Date.now() - CLEANUP_AFTER_EXPIRY_MS).toISOString()
+    await sql`DELETE FROM naver_link_tokens WHERE expires_at < ${cutoff}`
+  } catch (err) {
+    console.error('[naverLinkToken] cleanup failed (non-fatal)', err)
   }
+}
 
-  const sigBuf = Buffer.from(signature)
-  const expectedBuf = Buffer.from(expectedSignature)
-  if (sigBuf.length !== expectedBuf.length || !timingSafeEqual(sigBuf, expectedBuf)) {
-    return null
+export async function issueNaverLinkToken(providerUserId: string, email: string): Promise<string> {
+  await ensureNaverLinkTokensTable()
+  await cleanupExpiredTokens()
+
+  const rawToken = randomBytes(32).toString('hex')
+  const tokenHash = hashToken(rawToken)
+  const expiresAt = new Date(Date.now() + TOKEN_TTL_MS)
+
+  await sql`
+    INSERT INTO naver_link_tokens (token_hash, provider_user_id, email, expires_at)
+    VALUES (${tokenHash}, ${providerUserId}, ${email}, ${expiresAt.toISOString()})
+  `
+
+  return rawToken
+}
+
+// 아직 쓰지 않은(= 소비하지 않은) 유효한 토큰을 "들여다보기"만 한다 —
+// handleNaverLink가 비밀번호를 검증하기 전에 어느 계정(email)을 대상으로
+// 하는지 알아야 하기 때문이다. 이 조회는 used_at을 바꾸지 않으므로,
+// 틀린 비밀번호를 입력해도 토큰은 그대로 살아있어 다시 시도할 수 있다.
+export async function peekNaverLinkToken(rawToken: string): Promise<NaverLinkTokenPayload | null> {
+  await ensureNaverLinkTokensTable()
+
+  const tokenHash = hashToken(rawToken)
+  const result = await sql<{ provider_user_id: string; email: string }>`
+    SELECT provider_user_id, email FROM naver_link_tokens
+    WHERE token_hash = ${tokenHash} AND used_at IS NULL AND expires_at > now()
+  `
+  const row = result.rows[0]
+  return row ? { providerUserId: row.provider_user_id, email: row.email } : null
+}
+
+// 지시서("계정 연결 완료 또는 취소 시 임시 인증 정보 삭제"): 사용자가
+// 연결 확인 화면에서 "취소"를 누르면 호출한다 — 아직 쓰지 않은 토큰만
+// 지운다(이미 쓰인 토큰은 claimNaverLinkTokenAndLink가 이미 used_at을
+// 찍어뒀으므로 건드릴 필요가 없다).
+export async function deleteUnusedNaverLinkToken(rawToken: string): Promise<void> {
+  await ensureNaverLinkTokensTable()
+  const tokenHash = hashToken(rawToken)
+  await sql`DELETE FROM naver_link_tokens WHERE token_hash = ${tokenHash} AND used_at IS NULL`
+}
+
+export class NaverLinkTokenAlreadyUsedError extends Error {
+  constructor() {
+    super('NAVER_LINK_TOKEN_ALREADY_USED')
+    this.name = 'NaverLinkTokenAlreadyUsedError'
   }
+}
 
+// 지시서("계정 연결 성공과 토큰 사용 완료 처리를 하나의 트랜잭션으로
+// 처리" / "이미 사용된 토큰의 재사용 차단" / "동시 요청 및 중복 연결
+// 방지"): 토큰을 "사용 완료"로 표시하는 것과 user_identities에 실제로
+// 연결 행을 쓰는 것을 한 트랜잭션 안에서 처리한다 — 콜백이 중간에
+// 실패하면(예: user_identities insert 실패) 토큰은 소비되지 않은
+// 상태로 롤백돼 사용자가 같은 링크로 다시 시도할 수 있다.
+//
+// `UPDATE ... WHERE used_at IS NULL ... RETURNING`은 Postgres가 그
+// 행에 거는 잠금 자체로 동시성을 보장한다 — 같은 토큰으로 두 요청이
+// 동시에 들어와도 그중 하나만 이 UPDATE에서 실제로 행을 돌려받고,
+// 나머지는 0행(= 이미 사용됨)을 받는다. 트랜잭션 격리 수준을 더
+// 높이거나 별도 락을 걸 필요가 없다.
+export async function claimNaverLinkTokenAndLink(
+  rawToken: string,
+  onClaimed: (payload: NaverLinkTokenPayload, client: VercelPoolClient) => Promise<void>,
+): Promise<void> {
+  await ensureNaverLinkTokensTable()
+  const tokenHash = hashToken(rawToken)
+
+  const client = await sql.connect()
   try {
-    const payload = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as Record<string, unknown>
-    if (
-      typeof payload.providerUserId !== 'string' ||
-      typeof payload.email !== 'string' ||
-      typeof payload.exp !== 'number' ||
-      Date.now() > payload.exp
-    ) {
-      return null
+    await client.sql`BEGIN`
+
+    const claimed = await client.sql<{ provider_user_id: string; email: string }>`
+      UPDATE naver_link_tokens
+      SET used_at = now()
+      WHERE token_hash = ${tokenHash} AND used_at IS NULL AND expires_at > now()
+      RETURNING provider_user_id, email
+    `
+    const row = claimed.rows[0]
+    if (!row) {
+      await client.sql`ROLLBACK`
+      throw new NaverLinkTokenAlreadyUsedError()
     }
-    return { providerUserId: payload.providerUserId, email: payload.email }
-  } catch {
-    return null
+
+    // 콜백도 반드시 이 client(같은 트랜잭션)로 INSERT해야 한다 — 모듈
+    // 최상위 `sql`(별도 커넥션)로 쓰면 토큰 소비와 user_identities 연결이
+    // 서로 다른 트랜잭션이 되어 "하나의 트랜잭션으로 처리"가 깨진다.
+    await onClaimed({ providerUserId: row.provider_user_id, email: row.email }, client)
+
+    await client.sql`COMMIT`
+  } catch (err) {
+    try {
+      await client.sql`ROLLBACK`
+    } catch {
+      // 이미 롤백/커밋된 트랜잭션에 다시 ROLLBACK을 보내는 경우(위에서
+      // 이미 보낸 경우) 발생할 수 있는 무해한 오류 — 무시한다.
+    }
+    throw err
+  } finally {
+    client.release()
   }
 }
