@@ -20,7 +20,7 @@ import {
   NaverOAuthError,
 } from '../_lib/naverOAuth'
 import { signNaverLinkToken, verifyNaverLinkToken } from '../_lib/naverLinkToken'
-import { issueAndSendVerificationToken } from './signup'
+import { issueAndSendVerificationToken } from '../_lib/emailVerificationToken'
 
 const INVALID_CREDENTIALS = '이메일 또는 비밀번호가 올바르지 않아요.'
 // A pre-hashed dummy value so a lookup miss still pays the bcrypt cost,
