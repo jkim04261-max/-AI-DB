@@ -3,6 +3,8 @@
   "routes": [
     { "src": "/api/auth/request-password-reset", "dest": "/api/auth/password-reset?action=request" },
     { "src": "/api/auth/reset-password", "dest": "/api/auth/password-reset?action=reset" },
+    { "src": "/api/auth/verify-email", "dest": "/api/auth/signup?action=verify-email" },
+    { "src": "/api/auth/resend-verification", "dest": "/api/auth/signup?action=resend-verification" },
     { "handle": "filesystem" },
     { "src": "^(?!/api/).*", "dest": "/index.html" }
   ]

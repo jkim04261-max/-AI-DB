@@ -19,6 +19,8 @@ const state = {
   teachUsage: new Map(), // `${userId}|${date}` -> { used_count }
   studyUsage: new Map(), // `${userId}|${date}` -> { used_count }
   passwordResetTokens: [], // { id, user_id, token_hash, expires_at, used_at }
+  emailVerificationTokens: [], // { id, user_id, token_hash, expires_at, used_at, created_at }
+  rateLimitHits: [], // { key, created_at }
   characters: [], // { id, user_id, companion_type, stage, custom_profession_label, focus_percent }
   knowledgeEntries: [], // { id, user_id, character_id, profession, custom_profession_label, title, original_content, final_content, verification_status, verification_explanation, client_request_id, source, mission_type, age_tier_at_save, knowledge_category }
   characterMessages: [], // { id, user_id, character_id, speaker, source, content, verification_status, knowledge_entry_id }
@@ -37,7 +39,7 @@ const state = {
   calls: [],
 }
 
-function seedUser(id, { email = `u${id}@test.com`, tokenVersion = 0, passwordHash = null, aiRecommendTickets = 0, knowledgeValidationTickets = 0 } = {}) {
+function seedUser(id, { email = `u${id}@test.com`, tokenVersion = 0, passwordHash = null, aiRecommendTickets = 0, knowledgeValidationTickets = 0, emailVerified = true } = {}) {
   state.users.set(id, {
     id,
     email,
@@ -45,6 +47,7 @@ function seedUser(id, { email = `u${id}@test.com`, tokenVersion = 0, passwordHas
     token_version: tokenVersion,
     ai_recommend_tickets: aiRecommendTickets,
     knowledge_validation_tickets: knowledgeValidationTickets,
+    email_verified: emailVerified,
   })
   state.usersByEmail.set(email, id)
   if (id >= state.nextUserId) state.nextUserId = id + 1
@@ -66,6 +69,8 @@ function reset() {
   state.teachUsage.clear()
   state.studyUsage.clear()
   state.passwordResetTokens = []
+  state.emailVerificationTokens = []
+  state.rateLimitHits = []
   state.characters = []
   state.knowledgeEntries = []
   state.characterMessages = []
@@ -103,10 +108,22 @@ function sql(strings, ...values) {
   }
 
   // --- login.ts ---
-  if (has(text, 'SELECT id, email, password_hash, token_version FROM users')) {
+  if (has(text, 'SELECT id, email, password_hash, token_version, email_verified FROM users')) {
     const id = state.usersByEmail.get(values[0])
     const u = id != null ? state.users.get(id) : undefined
     return Promise.resolve({ rows: u ? [{ ...u }] : [] })
+  }
+
+  // --- me.ts ---
+  if (has(text, 'SELECT email_verified FROM users WHERE id')) {
+    const u = state.users.get(values[0])
+    return Promise.resolve({ rows: u ? [{ email_verified: u.email_verified }] : [] })
+  }
+
+  // --- signup.ts: resend-verification lookup ---
+  if (has(text, 'SELECT id, email, email_verified FROM users WHERE id')) {
+    const u = state.users.get(values[0])
+    return Promise.resolve({ rows: u ? [{ id: u.id, email: u.email, email_verified: u.email_verified }] : [] })
   }
 
   // --- signup.ts: existence check ---
@@ -117,9 +134,17 @@ function sql(strings, ...values) {
 
   // --- signup.ts: insert ---
   if (has(text, 'INSERT INTO users')) {
-    const [email, passwordHash] = values
+    const [email, passwordHash, emailVerified] = values
     const id = state.nextUserId++
-    const user = { id, email, password_hash: passwordHash, token_version: 0, ai_recommend_tickets: 0, knowledge_validation_tickets: 0 }
+    const user = {
+      id,
+      email,
+      password_hash: passwordHash,
+      token_version: 0,
+      ai_recommend_tickets: 0,
+      knowledge_validation_tickets: 0,
+      email_verified: emailVerified ?? true,
+    }
     state.users.set(id, user)
     state.usersByEmail.set(email, id)
     return Promise.resolve({ rows: [{ id, email, token_version: 0 }] })
@@ -418,6 +443,91 @@ function sql(strings, ...values) {
     const [tokenId] = values
     const row = state.passwordResetTokens.find((t) => t.id === tokenId)
     if (row) row.used_at = Date.now()
+    return Promise.resolve({ rows: [] })
+  }
+
+  // --- signup.ts: email_verification_tokens ---
+  if (has(text, 'INSERT INTO email_verification_tokens')) {
+    const [userId, tokenHash, expiresAt] = values
+    const id = state.nextTokenId++
+    state.emailVerificationTokens.push({
+      id,
+      user_id: userId,
+      token_hash: tokenHash,
+      expires_at: new Date(expiresAt).getTime(),
+      used_at: null,
+      created_at: Date.now(),
+    })
+    return Promise.resolve({ rows: [] })
+  }
+
+  if (has(text, 'SELECT id, user_id, expires_at, used_at FROM email_verification_tokens')) {
+    const [tokenHash] = values
+    const row = state.emailVerificationTokens.find((t) => t.token_hash === tokenHash)
+    return Promise.resolve({
+      rows: row
+        ? [
+            {
+              id: row.id,
+              user_id: row.user_id,
+              expires_at: new Date(row.expires_at).toISOString(),
+              used_at: row.used_at === null ? null : new Date(row.used_at).toISOString(),
+            },
+          ]
+        : [],
+    })
+  }
+
+  if (has(text, 'UPDATE email_verification_tokens SET used_at', 'WHERE id')) {
+    const [tokenId] = values
+    const row = state.emailVerificationTokens.find((t) => t.id === tokenId)
+    if (row) row.used_at = Date.now()
+    return Promise.resolve({ rows: [] })
+  }
+
+  if (has(text, 'UPDATE users SET email_verified')) {
+    const [userId] = values
+    const u = state.users.get(userId)
+    if (u) u.email_verified = true
+    return Promise.resolve({ rows: [] })
+  }
+
+  if (has(text, 'SELECT created_at FROM email_verification_tokens')) {
+    const [userId] = values
+    const rows = state.emailVerificationTokens
+      .filter((t) => t.user_id === userId)
+      .sort((a, b) => b.created_at - a.created_at)
+      .slice(0, 1)
+      .map((t) => ({ created_at: new Date(t.created_at).toISOString() }))
+    return Promise.resolve({ rows })
+  }
+
+  if (has(text, 'COUNT(*)::int AS count FROM email_verification_tokens')) {
+    const [userId, sinceIso] = values
+    const since = new Date(sinceIso).getTime()
+    const count = state.emailVerificationTokens.filter((t) => t.user_id === userId && t.created_at > since).length
+    return Promise.resolve({ rows: [{ count }] })
+  }
+
+  if (has(text, 'UPDATE email_verification_tokens SET used_at', 'user_id', 'used_at IS NULL')) {
+    const [userId] = values
+    for (const t of state.emailVerificationTokens) {
+      if (t.user_id === userId && t.used_at === null) t.used_at = Date.now()
+    }
+    return Promise.resolve({ rows: [] })
+  }
+
+  // --- rateLimit.ts ---
+  if (has(text, 'COUNT(*)::int AS count FROM auth_rate_limit_hits')) {
+    const [key, sinceIso] = values
+    const since = new Date(sinceIso).getTime()
+    const count = state.rateLimitHits.filter((h) => h.key === key && h.created_at > since).length
+    return Promise.resolve({ rows: [{ count }] })
+  }
+
+  if (has(text, 'INSERT INTO auth_rate_limit_hits')) {
+    const [key] = values
+    state.rateLimitHits.push({ key, created_at: Date.now() })
     return Promise.resolve({ rows: [] })
   }
 

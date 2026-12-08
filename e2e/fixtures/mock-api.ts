@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 
 export interface MeResponse {
-  user: { id: number; email: string } | null
+  user: { id: number; email: string; emailVerified?: boolean } | null
   dailyQuestionLimit?: number
   remainingQuestions?: number | null
 }

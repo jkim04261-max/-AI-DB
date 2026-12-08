@@ -14,6 +14,11 @@ export default function SignupPage() {
   const [submitting, setSubmitting] = useState(false)
   const [agreedTerms, setAgreedTerms] = useState(false)
   const [agreedPrivacy, setAgreedPrivacy] = useState(false)
+  // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장 3번
+  // "이메일 소유권 인증 필수"): 가입 직후 바로 홈으로 이동시키는 대신,
+  // 인증 메일을 보냈다는 안내를 한 번 보여준다(계속하기를 눌러야 홈으로
+  // 이동 — 로그인·이용 자체를 막지는 않는다, 안내만 추가).
+  const [signedUp, setSignedUp] = useState<{ emailSent: boolean } | null>(null)
 
   const canSubmit = agreedTerms && agreedPrivacy
 
@@ -36,13 +41,38 @@ export default function SignupPage() {
 
     setSubmitting(true)
     try {
-      await signup(email, password)
-      navigate('/')
+      const result = await signup(email, password)
+      setSignedUp(result)
     } catch (err) {
       setError(err instanceof Error ? err.message : '회원가입 중 오류가 발생했어요.')
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (signedUp) {
+    return (
+      <div className="mx-auto flex max-w-sm flex-col items-center gap-6 px-4 py-14">
+        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-blue-500 text-white">
+          <Sparkles size={22} fill="currentColor" />
+        </span>
+        <div className="text-center">
+          <h1 className="text-xl font-bold text-slate-900">가입 완료!</h1>
+          <p className="mt-2 text-sm text-slate-500">
+            {signedUp.emailSent
+              ? '입력하신 이메일로 인증 메일을 보냈어요. 메일함에서 링크를 눌러 인증을 완료해주세요.'
+              : '계정은 만들어졌지만 인증 메일 발송에 문제가 있었어요. 마이페이지에서 다시 보낼 수 있어요.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="w-full rounded-xl bg-gradient-to-r from-indigo-500 to-blue-500 py-2.5 text-sm font-semibold text-white"
+        >
+          계속하기
+        </button>
+      </div>
+    )
   }
 
   return (
