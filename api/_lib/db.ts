@@ -28,6 +28,13 @@ export function ensureUsersTable() {
       // 다른 캐릭터에서 못 쓰는 불일치가 생긴다).
       await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_recommend_tickets INTEGER NOT NULL DEFAULT 0`
       await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS knowledge_validation_tickets INTEGER NOT NULL DEFAULT 0`
+      // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장):
+      // 신규 이메일 인증 시스템을 위한 플래그. DEFAULT TRUE로 추가하므로
+      // 이미 가입해 있던 기존 사용자(Gmail 포함)는 전부 즉시 verified
+      // 상태가 되어 재가입·재인증 없이 그대로 로그인할 수 있다("기존
+      // 사용자 데이터 보호" 요구사항) — signup.ts만 INSERT 시 이 값을
+      // 명시적으로 false로 넣어, 새로 가입하는 계정만 인증을 거치게 한다.
+      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE`
     })().catch((err) => {
       usersTableReady = null
       throw err
@@ -71,6 +78,74 @@ export function ensurePasswordResetTable() {
     })
   }
   return passwordResetTableReady
+}
+
+let emailVerificationTableReady: Promise<unknown> | null = null
+
+// 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장): 이메일
+// 소유권 인증 토큰 — password_reset_tokens와 완전히 같은 구조·원칙
+// (해시만 저장, used_at/expires_at로 1회성 보장)이지만 완전히 별도
+// 테이블이다(서로 다른 목적의 토큰을 섞어 쓰지 않는다).
+export function ensureEmailVerificationTable() {
+  if (!emailVerificationTableReady) {
+    emailVerificationTableReady = (async () => {
+      await ensureUsersTable()
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS email_verification_tokens (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          token_hash TEXT NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          used_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS email_verification_tokens_user_id_created_at_idx
+          ON email_verification_tokens (user_id, created_at DESC)
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS email_verification_tokens_token_hash_idx
+          ON email_verification_tokens (token_hash)
+      `
+    })().catch((err) => {
+      emailVerificationTableReady = null
+      throw err
+    })
+  }
+  return emailVerificationTableReady
+}
+
+let authRateLimitTableReady: Promise<unknown> | null = null
+
+// 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장 3번
+// "무차별 로그인 시도 방지" / "회원가입 및 로그인 API Rate Limit"):
+// 범용 레이트리밋 — 호출부가 임의의 key(예: "login:1.2.3.4")로 최근
+// 시도 횟수를 세고 기록한다(api/_lib/rateLimit.ts). 기능별로 테이블을
+// 따로 만들지 않고 이 한 테이블을 공유한다 — Neon/Vercel Hobby 플랜에서
+// 테이블 수를 늘리지 않으면서도 로그인/회원가입/인증 재발송에 전부
+// 적용할 수 있다.
+export function ensureAuthRateLimitTable() {
+  if (!authRateLimitTableReady) {
+    authRateLimitTableReady = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS auth_rate_limit_hits (
+          id SERIAL PRIMARY KEY,
+          key TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS auth_rate_limit_hits_key_created_at_idx
+          ON auth_rate_limit_hits (key, created_at DESC)
+      `
+    })().catch((err) => {
+      authRateLimitTableReady = null
+      throw err
+    })
+  }
+  return authRateLimitTableReady
 }
 
 let conversationsTablesReady: Promise<unknown> | null = null
@@ -690,6 +765,7 @@ export interface UserRow {
   password_hash: string
   created_at: string
   token_version: number
+  email_verified: boolean
 }
 
 export interface PasswordResetTokenRow {

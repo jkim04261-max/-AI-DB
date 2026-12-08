@@ -12,7 +12,7 @@ const COMPANION_LABEL = { nuri: '누리', duri: '두리' } as const
 const STAGE_LABEL = { child: '어린이', adult: '성인' } as const
 
 export default function MyPage() {
-  const { user, loading, logout, deleteAccount } = useAuth()
+  const { user, loading, logout, deleteAccount, resendVerificationEmail } = useAuth()
   const { chats } = useChats()
   const { characters } = useGrowth()
   const navigate = useNavigate()
@@ -20,6 +20,23 @@ export default function MyPage() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장 3번):
+  // 미인증 계정에 보여줄 재발송 상태.
+  const [resending, setResending] = useState(false)
+  const [resendMessage, setResendMessage] = useState<string | null>(null)
+
+  const handleResendVerification = async () => {
+    setResending(true)
+    setResendMessage(null)
+    try {
+      const result = await resendVerificationEmail()
+      setResendMessage(result.message)
+    } catch (err) {
+      setResendMessage(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했어요.')
+    } finally {
+      setResending(false)
+    }
+  }
 
   const handleLogout = async () => {
     await logout()
@@ -93,6 +110,22 @@ export default function MyPage() {
           <span className="mt-1 inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500">
             무료 플랜
           </span>
+          {user.emailVerified === false && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-700">
+                이메일 미인증
+              </span>
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                disabled={resending}
+                className="text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-60"
+              >
+                {resending ? '발송 중...' : '인증 메일 다시 받기'}
+              </button>
+            </div>
+          )}
+          {resendMessage && <p className="mt-1 text-xs text-slate-500">{resendMessage}</p>}
         </div>
       </div>
 
