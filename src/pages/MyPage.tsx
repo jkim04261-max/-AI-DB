@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { User, Crown, LogOut, LogIn, UserPlus, MessageSquare, Trash2, Sprout } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useChats } from '../context/ChatContext'
@@ -25,7 +25,7 @@ export default function MyPage() {
   const { chats } = useChats()
   const { characters } = useGrowth()
   const navigate = useNavigate()
-  const { notice, showComingSoon } = useComingSoonNotice()
+  const { notice } = useComingSoonNotice()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -292,19 +292,21 @@ export default function MyPage() {
         </button>
       </div>
 
-      {/* 이용 플랜 업그레이드 — 결제 기능은 아직 없어서 "준비 중" 안내만 표시 */}
-      <button
-        onClick={showComingSoon}
-        className="flex items-center justify-between rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-left hover:bg-indigo-100"
+      {/* 지시서(누리AI 결제시스템 1단계 — 마이페이지 결제관리 UI
+          구축): 기존 "준비 중" 토스트 버튼을 새 결제관리 화면
+          (/mypage/billing) 링크로 바꾼다 — 실제 결제·구독 상태는 그
+          화면도 전혀 모르며(항상 FREE), 여기서도 가짜 요금제 이름을
+          지어내지 않고 "FREE"만 보여준다. */}
+      <Link
+        to="/mypage/billing"
+        className="flex items-center justify-between rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 p-4 text-left text-white shadow-md shadow-indigo-500/20 hover:opacity-95 dark:border-indigo-500/30"
       >
-        <span className="flex items-center gap-3 text-sm font-semibold text-indigo-600">
+        <span className="flex items-center gap-3 text-sm font-semibold">
           <Crown size={18} />
-          프리미엄으로 업그레이드
+          결제관리 · FREE 요금제 이용 중
         </span>
-        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-indigo-400">
-          준비 중
-        </span>
-      </button>
+        <span className="rounded-full bg-white/20 px-2.5 py-1 text-[11px] font-medium">요금제 보기</span>
+      </Link>
 
       {/* 계정 관리 */}
       <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-white p-2">
