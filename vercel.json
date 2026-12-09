@@ -13,6 +13,10 @@
     { "src": "/api/auth/kakao/callback", "dest": "/api/auth/login?action=kakao-callback" },
     { "src": "/api/auth/kakao/link", "dest": "/api/auth/login?action=kakao-link" },
     { "src": "/api/auth/kakao/unlink", "dest": "/api/auth/login?action=kakao-unlink" },
+    { "src": "/api/auth/google", "dest": "/api/auth/login?action=google" },
+    { "src": "/api/auth/google/callback", "dest": "/api/auth/login?action=google-callback" },
+    { "src": "/api/auth/google/link", "dest": "/api/auth/login?action=google-link" },
+    { "src": "/api/auth/google/unlink", "dest": "/api/auth/login?action=google-unlink" },
     { "handle": "filesystem" },
     { "src": "^(?!/api/).*", "dest": "/index.html" }
   ]

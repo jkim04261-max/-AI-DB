@@ -212,6 +212,46 @@ export function buildClearedKakaoLinkTokenCookie(): string {
   return buildSetCookie(KAKAO_LINK_TOKEN_COOKIE, '', 0)
 }
 
+// 지시서(누리AI 구글 소셜 로그인 연동 7번 "OAuth state 검증"/"쿠키
+// 설정"): 네이버·카카오 state 쿠키와 완전히 같은 double-submit
+// 패턴이지만 별도 쿠키명을 쓴다 — 세 소셜 로그인이 동시에(다른 탭)
+// 진행 중이어도 서로의 state 쿠키를 덮어쓰지 않게 하기 위해서다.
+export const GOOGLE_OAUTH_STATE_COOKIE = 'google_oauth_state'
+
+export function readGoogleOAuthStateCookie(req: IncomingMessage): string | undefined {
+  const header = req.headers.cookie
+  if (!header) return undefined
+  return parseCookieHeader(header)[GOOGLE_OAUTH_STATE_COOKIE]
+}
+
+export function buildGoogleOAuthStateCookie(state: string): string {
+  return buildSetCookie(GOOGLE_OAUTH_STATE_COOKIE, state, OAUTH_STATE_MAX_AGE_SECONDS)
+}
+
+export function buildClearedGoogleOAuthStateCookie(): string {
+  return buildSetCookie(GOOGLE_OAUTH_STATE_COOKIE, '', 0)
+}
+
+// 지시서(누리AI 구글 소셜 로그인 연동 7번 "인증정보 노출 방지"): 네이버·
+// 카카오 연결 토큰 쿠키와 완전히 같은 설계·이유(위 주석 참고)지만 별도
+// 쿠키명을 쓴다.
+export const GOOGLE_LINK_TOKEN_COOKIE = 'google_link_token'
+const GOOGLE_LINK_TOKEN_MAX_AGE_SECONDS = 10 * 60 // 10 minutes — DB 쪽 토큰 유효기간과 동일
+
+export function readGoogleLinkTokenCookie(req: IncomingMessage): string | undefined {
+  const header = req.headers.cookie
+  if (!header) return undefined
+  return parseCookieHeader(header)[GOOGLE_LINK_TOKEN_COOKIE]
+}
+
+export function buildGoogleLinkTokenCookie(token: string): string {
+  return buildSetCookie(GOOGLE_LINK_TOKEN_COOKIE, token, GOOGLE_LINK_TOKEN_MAX_AGE_SECONDS)
+}
+
+export function buildClearedGoogleLinkTokenCookie(): string {
+  return buildSetCookie(GOOGLE_LINK_TOKEN_COOKIE, '', 0)
+}
+
 // Beyond the signature/expiry check in verifySession, this also confirms
 // the cookie's tokenVersion still matches the user's *current* token_version
 // in the DB. api/auth/reset-password.ts bumps that column on every

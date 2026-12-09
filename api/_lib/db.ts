@@ -190,7 +190,7 @@ export function ensureUserIdentitiesTable() {
       await sql`ALTER TABLE user_identities DROP CONSTRAINT IF EXISTS user_identities_provider_check`
       await sql`
         ALTER TABLE user_identities ADD CONSTRAINT user_identities_provider_check
-          CHECK (provider IN ('naver', 'kakao'))
+          CHECK (provider IN ('naver', 'kakao', 'google'))
       `
     })().catch((err) => {
       userIdentitiesTableReady = null
@@ -276,6 +276,42 @@ export function ensureKakaoLinkTokensTable() {
     })
   }
   return kakaoLinkTokensTableReady
+}
+
+let googleLinkTokensTableReady: Promise<unknown> | null = null
+
+// 지시서(누리AI 구글 소셜 로그인 연동 4~6번): naver_link_tokens/
+// kakao_link_tokens와 완전히 같은 원칙 — 별도 테이블로 분리하는 이유는
+// 이미 검증된 네이버·카카오 쪽 로직·테이블을 전혀 건드리지 않기
+// 위해서다("기존 정상 작동 코드를 보호").
+export function ensureGoogleLinkTokensTable() {
+  if (!googleLinkTokensTableReady) {
+    googleLinkTokensTableReady = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS google_link_tokens (
+          id SERIAL PRIMARY KEY,
+          token_hash TEXT NOT NULL,
+          provider_user_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          used_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS google_link_tokens_token_hash_idx
+          ON google_link_tokens (token_hash)
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS google_link_tokens_expires_at_idx
+          ON google_link_tokens (expires_at)
+      `
+    })().catch((err) => {
+      googleLinkTokensTableReady = null
+      throw err
+    })
+  }
+  return googleLinkTokensTableReady
 }
 
 let conversationsTablesReady: Promise<unknown> | null = null
@@ -901,7 +937,7 @@ export interface UserRow {
 export interface UserIdentityRow {
   id: number
   user_id: number
-  provider: 'naver' | 'kakao'
+  provider: 'naver' | 'kakao' | 'google'
   provider_user_id: string
   email: string | null
   created_at: string
@@ -919,6 +955,16 @@ export interface NaverLinkTokenRow {
 }
 
 export interface KakaoLinkTokenRow {
+  id: number
+  token_hash: string
+  provider_user_id: string
+  email: string
+  expires_at: string
+  used_at: string | null
+  created_at: string
+}
+
+export interface GoogleLinkTokenRow {
   id: number
   token_hash: string
   provider_user_id: string

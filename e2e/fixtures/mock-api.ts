@@ -1,11 +1,19 @@
 import type { Page } from '@playwright/test'
 
 export interface MeResponse {
-  user: { id: number; email: string; emailVerified?: boolean; naverLinked?: boolean; kakaoLinked?: boolean } | null
+  user: {
+    id: number
+    email: string
+    emailVerified?: boolean
+    naverLinked?: boolean
+    kakaoLinked?: boolean
+    googleLinked?: boolean
+  } | null
   dailyQuestionLimit?: number
   remainingQuestions?: number | null
   naverLoginEnabled?: boolean
   kakaoLoginEnabled?: boolean
+  googleLoginEnabled?: boolean
 }
 
 // Must be called before any more specific `page.route()` calls in the same

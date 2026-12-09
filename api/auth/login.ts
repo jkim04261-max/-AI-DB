@@ -17,6 +17,12 @@ import {
   buildKakaoLinkTokenCookie,
   buildClearedKakaoLinkTokenCookie,
   readKakaoLinkTokenCookie,
+  buildGoogleOAuthStateCookie,
+  buildClearedGoogleOAuthStateCookie,
+  readGoogleOAuthStateCookie,
+  buildGoogleLinkTokenCookie,
+  buildClearedGoogleLinkTokenCookie,
+  readGoogleLinkTokenCookie,
   getSessionUser,
 } from '../_lib/auth'
 import { tooManyRecentHits, recordHit, clientIp } from '../_lib/rateLimit'
@@ -50,6 +56,21 @@ import {
   deleteUnusedKakaoLinkToken,
   KakaoLinkTokenAlreadyUsedError,
 } from '../_lib/kakaoLinkToken'
+import {
+  isGoogleLoginConfigured,
+  buildGoogleAuthorizeUrl,
+  exchangeGoogleCodeForToken,
+  verifyGoogleIdToken,
+  GoogleOAuthConfigError,
+  GoogleOAuthError,
+} from '../_lib/googleOAuth'
+import {
+  issueGoogleLinkToken,
+  peekGoogleLinkToken,
+  claimGoogleLinkTokenAndLink,
+  deleteUnusedGoogleLinkToken,
+  GoogleLinkTokenAlreadyUsedError,
+} from '../_lib/googleLinkToken'
 import { issueAndSendVerificationToken } from '../_lib/emailVerificationToken'
 
 const INVALID_CREDENTIALS = '이메일 또는 비밀번호가 올바르지 않아요.'
@@ -76,6 +97,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (action === 'kakao-link') return handleKakaoLink(req, res)
   if (action === 'kakao-link-cancel') return handleKakaoLinkCancel(req, res)
   if (action === 'kakao-unlink') return handleKakaoUnlink(req, res)
+  if (action === 'google') return handleGoogleStart(req, res)
+  if (action === 'google-callback') return handleGoogleCallback(req, res)
+  if (action === 'google-link') return handleGoogleLink(req, res)
+  if (action === 'google-link-cancel') return handleGoogleLinkCancel(req, res)
+  if (action === 'google-unlink') return handleGoogleUnlink(req, res)
 
   return handleEmailLogin(req, res)
 }
@@ -858,6 +884,320 @@ async function handleKakaoUnlink(req: VercelRequest, res: VercelResponse) {
     res.status(200).json({ unlinked: true })
   } catch (err) {
     console.error('[api/auth/login:kakao-unlink] unexpected error', err)
+    res.status(500).json({ error: '연결 해제 중 오류가 발생했어요.' })
+  }
+}
+
+// 지시서(누리AI 구글 소셜 로그인 연동 3번 "Google OAuth 2.0 인증 및
+// 콜백 기능"): handleNaverStart/handleKakaoStart와 완전히 같은 구조 —
+// 별도 쿠키(구글 전용 state)·별도 레이트리밋 키를 쓴다는 점만 다르다.
+async function handleGoogleStart(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  if (!isGoogleLoginConfigured()) {
+    res.status(503).json({ error: '구글 로그인을 사용할 수 없어요.' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`google-start:${ip}`, 20, 10 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`google-start:${ip}`)
+
+  const state = randomBytes(24).toString('base64url')
+  res.setHeader('Set-Cookie', buildGoogleOAuthStateCookie(state))
+  res.setHeader('Location', buildGoogleAuthorizeUrl(state))
+  res.status(302).end()
+}
+
+function redirectToLoginWithGoogleError(res: VercelResponse, query: string) {
+  res.setHeader('Set-Cookie', buildClearedGoogleOAuthStateCookie())
+  res.setHeader('Location', `/login?${query}`)
+  res.status(302).end()
+}
+
+function redirectToGoogleLinkConfirmation(res: VercelResponse, rawLinkToken: string) {
+  res.setHeader('Set-Cookie', [buildClearedGoogleOAuthStateCookie(), buildGoogleLinkTokenCookie(rawLinkToken)])
+  res.setHeader('Location', '/login?googleLink=1')
+  res.status(302).end()
+}
+
+// 지시서(3번 "Google OAuth 2.0 인증 및 콜백 기능", 7번 "ID 토큰
+// 검증"): handleNaverCallback/handleKakaoCallback과 완전히 같은 3갈래
+// 분기(기존 연결된 계정 / 이메일이 같은 기존 이메일 계정 / 완전 신규
+// 계정)를 그대로 따른다. 다만 프로필을 별도 엔드포인트로 가져오지
+// 않고, exchangeGoogleCodeForToken이 함께 돌려준 id_token을
+// verifyGoogleIdToken으로 검증해 식별자(sub)와 이메일을 얻는다.
+async function handleGoogleCallback(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`google-callback:${ip}`, 30, 10 * 60 * 1000)) {
+    redirectToLoginWithGoogleError(res, 'googleError=rate_limited')
+    return
+  }
+  await recordHit(`google-callback:${ip}`)
+
+  const query = req.query ?? {}
+  const googleError = typeof query.error === 'string' ? query.error : undefined
+  const code = typeof query.code === 'string' ? query.code : undefined
+  const returnedState = typeof query.state === 'string' ? query.state : undefined
+  const cookieState = readGoogleOAuthStateCookie(req)
+
+  if (googleError) {
+    redirectToLoginWithGoogleError(res, 'googleError=cancelled')
+    return
+  }
+
+  if (!returnedState || !cookieState || returnedState.length !== cookieState.length) {
+    redirectToLoginWithGoogleError(res, 'googleError=invalid_state')
+    return
+  }
+  const statesMatch = timingSafeEqual(Buffer.from(returnedState), Buffer.from(cookieState))
+  if (!statesMatch) {
+    redirectToLoginWithGoogleError(res, 'googleError=invalid_state')
+    return
+  }
+
+  if (!code) {
+    redirectToLoginWithGoogleError(res, 'googleError=invalid_request')
+    return
+  }
+
+  try {
+    const tokens = await exchangeGoogleCodeForToken(code)
+    const profile = await verifyGoogleIdToken(tokens.idToken)
+
+    // 지시서("기존 회원의 중복 가입 방지"): 구글 계정에 이메일이 없는
+    // 경우는 실질적으로 없지만(구글은 항상 이메일을 발급), 구글이
+    // 이메일 소유를 자체 검증하지 못한 경우(email_verified=false)는
+    // verifyGoogleIdToken이 email을 null로 돌려준다 — 그 경우 계정을
+    // 만들 신뢰할 수 있는 연락 수단이 없다는 뜻이라 네이버·카카오와
+    // 동일하게 생성하지 않고 사용자에게 알린다.
+    if (!profile.email) {
+      redirectToLoginWithGoogleError(res, 'googleError=no_email')
+      return
+    }
+    const email = profile.email
+
+    await ensureUsersTable()
+    await ensureUserIdentitiesTable()
+
+    const identityResult = await sql<Pick<UserIdentityRow, 'id' | 'user_id'>>`
+      SELECT id, user_id FROM user_identities WHERE provider = 'google' AND provider_user_id = ${profile.id}
+    `
+    const existingIdentity = identityResult.rows[0]
+
+    if (existingIdentity) {
+      await sql`UPDATE user_identities SET last_login_at = now() WHERE id = ${existingIdentity.id}`
+
+      const userResult = await sql<Pick<UserRow, 'id' | 'email' | 'token_version' | 'email_verified'>>`
+        SELECT id, email, token_version, email_verified FROM users WHERE id = ${existingIdentity.user_id}
+      `
+      const user = userResult.rows[0]
+      if (!user) {
+        redirectToLoginWithGoogleError(res, 'googleError=failed')
+        return
+      }
+
+      const token = signSession({ sub: user.id, email: user.email, tokenVersion: user.token_version })
+      res.setHeader('Set-Cookie', [buildSessionCookie(token), buildClearedGoogleOAuthStateCookie()])
+      res.setHeader('Location', '/')
+      res.status(302).end()
+      return
+    }
+
+    const existingEmailUser = await sql<Pick<UserRow, 'id'>>`
+      SELECT id FROM users WHERE email = ${email}
+    `
+    if (existingEmailUser.rows[0]) {
+      const rawLinkToken = await issueGoogleLinkToken(profile.id, email)
+      redirectToGoogleLinkConfirmation(res, rawLinkToken)
+      return
+    }
+
+    const randomPassword = randomBytes(32).toString('hex')
+    const passwordHash = await bcrypt.hash(randomPassword, 10)
+
+    const notYetVerified = false
+    let newUser: Pick<UserRow, 'id' | 'email' | 'token_version'>
+    try {
+      const inserted = await sql<Pick<UserRow, 'id' | 'email' | 'token_version'>>`
+        INSERT INTO users (email, password_hash, email_verified)
+        VALUES (${email}, ${passwordHash}, ${notYetVerified})
+        RETURNING id, email, token_version
+      `
+      newUser = inserted.rows[0]
+    } catch (err) {
+      const retry = await sql<Pick<UserRow, 'id'>>`SELECT id FROM users WHERE email = ${email}`
+      if (!retry.rows[0]) throw err
+      const rawLinkToken = await issueGoogleLinkToken(profile.id, email)
+      redirectToGoogleLinkConfirmation(res, rawLinkToken)
+      return
+    }
+
+    await sql`
+      INSERT INTO user_identities (user_id, provider, provider_user_id, email)
+      VALUES (${newUser.id}, 'google', ${profile.id}, ${email})
+      ON CONFLICT (provider, provider_user_id) DO NOTHING
+    `
+
+    // 지시서(구글 로그인에 성공했다는 이유만으로 이메일 인증 완료 상태를
+    // 무조건 부여하지 않는다는 네이버·카카오와 동일한 원칙): 신규
+    // 가입과 똑같이 Resend 인증 메일을 보낸다.
+    await issueAndSendVerificationToken(req, newUser.id, newUser.email)
+
+    const token = signSession({ sub: newUser.id, email: newUser.email, tokenVersion: newUser.token_version })
+    res.setHeader('Set-Cookie', [buildSessionCookie(token), buildClearedGoogleOAuthStateCookie()])
+    res.setHeader('Location', '/')
+    res.status(302).end()
+  } catch (err) {
+    if (err instanceof GoogleOAuthConfigError) {
+      redirectToLoginWithGoogleError(res, 'googleError=not_configured')
+      return
+    }
+    if (err instanceof GoogleOAuthError) {
+      console.error('[api/auth/login:google-callback] google oauth error', err.message)
+      redirectToLoginWithGoogleError(res, 'googleError=failed')
+      return
+    }
+    if (err instanceof Error && err.message === 'AUTH_SECRET_MISSING') {
+      console.error('[api/auth/login:google-callback] AUTH_SECRET is not configured')
+      redirectToLoginWithGoogleError(res, 'googleError=failed')
+      return
+    }
+    console.error('[api/auth/login:google-callback] unexpected error', err)
+    redirectToLoginWithGoogleError(res, 'googleError=failed')
+  }
+}
+
+// 지시서(7번 "인증정보 노출 방지"): googleLinkToken 원문은 요청 바디로
+// 받지 않는다 — HttpOnly 쿠키에서만 읽는다. 비밀번호 확인 전에는 토큰을
+// "소비"하지 않아(peekGoogleLinkToken), 틀린 비밀번호를 입력해도 다시
+// 시도할 수 있다. 실제 소비(1회성 보장)는 claimGoogleLinkTokenAndLink가
+// user_identities 연결과 한 트랜잭션으로 처리한다.
+async function handleGoogleLink(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`google-link:${ip}`, 10, 15 * 60 * 1000)) {
+    res.status(429).json({ error: '너무 많은 시도가 있었어요. 잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`google-link:${ip}`)
+
+  const { password } = (req.body ?? {}) as { password?: unknown }
+  if (typeof password !== 'string') {
+    res.status(400).json({ error: '비밀번호를 입력해주세요.' })
+    return
+  }
+
+  const rawToken = readGoogleLinkTokenCookie(req)
+  if (!rawToken) {
+    res.status(400).json({ error: '연결 요청이 만료됐어요. 구글 로그인을 다시 시도해주세요.' })
+    return
+  }
+
+  try {
+    await ensureUsersTable()
+    await ensureUserIdentitiesTable()
+
+    const payload = await peekGoogleLinkToken(rawToken)
+    if (!payload) {
+      res.setHeader('Set-Cookie', buildClearedGoogleLinkTokenCookie())
+      res.status(400).json({ error: '연결 요청이 만료됐거나 이미 사용됐어요. 구글 로그인을 다시 시도해주세요.' })
+      return
+    }
+
+    const result = await sql<UserRow>`
+      SELECT id, email, password_hash, token_version, email_verified FROM users WHERE email = ${payload.email}
+    `
+    const user = result.rows[0]
+    const valid = await bcrypt.compare(password, user?.password_hash ?? DUMMY_HASH)
+    if (!user || !valid) {
+      res.status(401).json({ error: INVALID_CREDENTIALS })
+      return
+    }
+
+    await claimGoogleLinkTokenAndLink(rawToken, async (claimedPayload, client) => {
+      await client.sql`
+        INSERT INTO user_identities (user_id, provider, provider_user_id, email)
+        VALUES (${user.id}, 'google', ${claimedPayload.providerUserId}, ${claimedPayload.email})
+        ON CONFLICT (provider, provider_user_id) DO UPDATE SET last_login_at = now()
+      `
+    })
+
+    const sessionToken = signSession({ sub: user.id, email: user.email, tokenVersion: user.token_version })
+    res.setHeader('Set-Cookie', [buildSessionCookie(sessionToken), buildClearedGoogleLinkTokenCookie()])
+    res.status(200).json({ user: { id: user.id, email: user.email, emailVerified: user.email_verified } })
+  } catch (err) {
+    if (err instanceof GoogleLinkTokenAlreadyUsedError) {
+      res.setHeader('Set-Cookie', buildClearedGoogleLinkTokenCookie())
+      res.status(400).json({ error: '이미 처리된 연결 요청이에요. 구글 로그인을 다시 시도해주세요.' })
+      return
+    }
+    if (err instanceof Error && err.message === 'AUTH_SECRET_MISSING') {
+      console.error('[api/auth/login:google-link] AUTH_SECRET is not configured')
+      res.status(500).json({ error: '서버에 AUTH_SECRET이 설정되지 않았어요.' })
+      return
+    }
+    console.error('[api/auth/login:google-link] unexpected error', err)
+    res.status(500).json({ error: '계정 연결 중 오류가 발생했어요.' })
+  }
+}
+
+async function handleGoogleLinkCancel(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const rawToken = readGoogleLinkTokenCookie(req)
+  if (rawToken) {
+    try {
+      await deleteUnusedGoogleLinkToken(rawToken)
+    } catch (err) {
+      console.error('[api/auth/login:google-link-cancel] cleanup failed (non-fatal)', err)
+    }
+  }
+
+  res.setHeader('Set-Cookie', buildClearedGoogleLinkTokenCookie())
+  res.status(200).json({ cancelled: true })
+}
+
+// 지시서("구글 계정 연결 해제"): access/refresh/id token은 애초에
+// 저장하지 않으므로 철회할 토큰이 없다 — 이 핸들러가 지우는
+// user_identities 행 하나가 유일하게 남아있던 구글 연결 정보다. 계정
+// 자체(이메일·대화·AI 키우기 등)는 전혀 건드리지 않는다.
+async function handleGoogleUnlink(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+
+  const session = await getSessionUser(req)
+  if (!session) {
+    res.status(401).json({ error: '로그인이 필요해요.' })
+    return
+  }
+
+  try {
+    await ensureUserIdentitiesTable()
+    await sql`DELETE FROM user_identities WHERE user_id = ${session.sub} AND provider = 'google'`
+    res.status(200).json({ unlinked: true })
+  } catch (err) {
+    console.error('[api/auth/login:google-unlink] unexpected error', err)
     res.status(500).json({ error: '연결 해제 중 오류가 발생했어요.' })
   }
 }
