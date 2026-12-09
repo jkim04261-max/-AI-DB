@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import AuthScreenShell from '../components/AuthScreenShell'
 import PasswordInput from '../components/PasswordInput'
 import NaverLoginButton from '../components/NaverLoginButton'
 import KakaoLoginButton from '../components/KakaoLoginButton'
@@ -146,11 +147,10 @@ export default function LoginPage() {
   if (linkProvider) {
     const providerLabel = linkProvider === 'kakao' ? '카카오' : linkProvider === 'google' ? '구글' : '네이버'
     return (
-      <div className="mx-auto flex max-w-sm flex-col items-center gap-6 px-4 py-14">
-        <img src="/assets/logo.png" alt="누리AI 로고" width={48} height={48} className="h-12 w-12 rounded-2xl object-contain" />
+      <AuthScreenShell>
         <div className="text-center">
-          <h1 className="text-xl font-bold text-slate-900">{providerLabel} 계정 연결</h1>
-          <p className="mt-2 text-sm text-slate-500">
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white">{providerLabel} 계정 연결</h1>
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
             이 이메일로 이미 가입된 계정이 있어요. 비밀번호를 입력하면 {providerLabel} 계정을 연결해드려요.
           </p>
         </div>
@@ -161,13 +161,13 @@ export default function LoginPage() {
             value={linkPassword}
             onChange={(e) => setLinkPassword(e.target.value)}
             placeholder="기존 계정 비밀번호"
-            className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm outline-none focus:border-indigo-300 focus:ring-2 focus:ring-indigo-100"
+            className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-500 dark:focus:ring-indigo-500/20"
           />
           {error && <p className="text-sm text-red-500">{error}</p>}
           <button
             type="submit"
             disabled={linkSubmitting}
-            className="mt-1 rounded-xl bg-gradient-to-r from-indigo-500 to-blue-500 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+            className="mt-1 rounded-xl bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/30 transition hover:opacity-90 disabled:opacity-60"
           >
             {linkSubmitting ? '연결 중...' : '비밀번호 확인하고 연결하기'}
           </button>
@@ -176,20 +176,19 @@ export default function LoginPage() {
           type="button"
           onClick={handleCancelLink}
           disabled={cancelling}
-          className="text-sm font-medium text-indigo-600 hover:underline disabled:opacity-60"
+          className="text-sm font-medium text-indigo-500 hover:underline disabled:opacity-60 dark:text-indigo-300"
         >
           취소하고 돌아가기
         </button>
-      </div>
+      </AuthScreenShell>
     )
   }
 
   return (
-    <div className="mx-auto flex max-w-sm flex-col items-center gap-6 px-4 py-14">
-      <img src="/assets/logo.png" alt="누리AI 로고" width={48} height={48} className="h-12 w-12 rounded-2xl object-contain" />
+    <AuthScreenShell>
       <div className="text-center">
-        <h1 className="text-xl font-bold text-slate-900">로그인</h1>
-        <p className="mt-1 text-sm text-slate-400">누리AI에 다시 오신 걸 환영해요</p>
+        <h1 className="text-xl font-bold text-slate-900 dark:text-white">로그인</h1>
+        <p className="mt-1 text-sm text-slate-400 dark:text-slate-500">누리AI에 다시 오신 걸 환영해요</p>
       </div>
 
       <form onSubmit={handleSubmit} className="flex w-full flex-col gap-3">
@@ -200,7 +199,7 @@ export default function LoginPage() {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="이메일"
-          className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm outline-none focus:border-indigo-300 focus:ring-2 focus:ring-indigo-100"
+          className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-500 dark:focus:ring-indigo-500/20"
         />
         <PasswordInput
           required
@@ -208,9 +207,9 @@ export default function LoginPage() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="비밀번호"
-          className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm outline-none focus:border-indigo-300 focus:ring-2 focus:ring-indigo-100"
+          className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-500 dark:focus:ring-indigo-500/20"
         />
-        <Link to="/forgot-password" className="self-end text-xs font-medium text-indigo-600 hover:underline">
+        <Link to="/forgot-password" className="self-end text-xs font-medium text-indigo-500 hover:underline dark:text-indigo-300">
           비밀번호를 잊으셨나요?
         </Link>
 
@@ -219,7 +218,7 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={submitting}
-          className="mt-1 rounded-xl bg-gradient-to-r from-indigo-500 to-blue-500 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+          className="mt-1 rounded-xl bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/30 transition hover:opacity-90 disabled:opacity-60"
         >
           {submitting ? '로그인 중...' : '로그인'}
         </button>
@@ -227,10 +226,10 @@ export default function LoginPage() {
 
       {(naverLoginEnabled || kakaoLoginEnabled || googleLoginEnabled) && (
         <div className="flex w-full flex-col gap-3">
-          <div className="flex items-center gap-2 text-xs text-slate-300">
-            <span className="h-px flex-1 bg-slate-200" />
+          <div className="flex items-center gap-2 text-xs text-slate-300 dark:text-slate-600">
+            <span className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
             또는
-            <span className="h-px flex-1 bg-slate-200" />
+            <span className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
           </div>
           {naverLoginEnabled && <NaverLoginButton />}
           {/* 지시서(누리AI 카카오 소셜 로그인 연동 2번 "기존 네이버 로그인
@@ -242,12 +241,12 @@ export default function LoginPage() {
         </div>
       )}
 
-      <p className="text-sm text-slate-500">
+      <p className="text-sm text-slate-500 dark:text-slate-400">
         아직 계정이 없으신가요?{' '}
-        <Link to="/signup" className="font-semibold text-indigo-600 hover:underline">
+        <Link to="/signup" className="font-semibold text-indigo-500 hover:underline dark:text-indigo-300">
           회원가입
         </Link>
       </p>
-    </div>
+    </AuthScreenShell>
   )
 }
