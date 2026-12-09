@@ -4,6 +4,7 @@ import { ensureUsersTable, ensureUserIdentitiesTable, sql } from '../_lib/db'
 import { DAILY_QUESTION_LIMIT, getRemainingQuestions, isDailyLimitEnabled } from '../_lib/dailyLimit'
 import { isNaverLoginConfigured } from '../_lib/naverOAuth'
 import { isKakaoLoginConfigured } from '../_lib/kakaoOAuth'
+import { isGoogleLoginConfigured } from '../_lib/googleOAuth'
 
 // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장):
 // getSessionUser가 돌려주는 세션 페이로드에는 email_verified가 없다
@@ -20,9 +21,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // 이 엔드포인트를 호출하므로 별도 API 호출이 늘지 않는다).
   const naverLoginEnabled = isNaverLoginConfigured()
   const kakaoLoginEnabled = isKakaoLoginConfigured()
+  const googleLoginEnabled = isGoogleLoginConfigured()
 
   if (!session) {
-    res.status(200).json({ user: null, naverLoginEnabled, kakaoLoginEnabled })
+    res.status(200).json({ user: null, naverLoginEnabled, kakaoLoginEnabled, googleLoginEnabled })
     return
   }
 
@@ -36,30 +38,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // 해제"): 마이페이지가 "연결 해제" 버튼을 보여줄지 판단하는 값 —
   // user_identities에 그 계정의 naver/kakao 행이 각각 있는지만 본다.
   await ensureUserIdentitiesTable()
-  const identityResult = await sql<{ provider: 'naver' | 'kakao' }>`
-    SELECT provider FROM user_identities WHERE user_id = ${session.sub} AND provider IN ('naver', 'kakao')
+  const identityResult = await sql<{ provider: 'naver' | 'kakao' | 'google' }>`
+    SELECT provider FROM user_identities WHERE user_id = ${session.sub} AND provider IN ('naver', 'kakao', 'google')
   `
   const naverLinked = identityResult.rows.some((r) => r.provider === 'naver')
   const kakaoLinked = identityResult.rows.some((r) => r.provider === 'kakao')
+  const googleLinked = identityResult.rows.some((r) => r.provider === 'google')
 
   // Both fields are omitted entirely when the feature flag is off, so a
   // client that doesn't know about them sees exactly the old response
   // shape — and no DB call for usage happens in that case either.
   if (!isDailyLimitEnabled()) {
     res.status(200).json({
-      user: { id: session.sub, email: session.email, emailVerified, naverLinked, kakaoLinked },
+      user: { id: session.sub, email: session.email, emailVerified, naverLinked, kakaoLinked, googleLinked },
       naverLoginEnabled,
       kakaoLoginEnabled,
+      googleLoginEnabled,
     })
     return
   }
 
   const remainingQuestions = await getRemainingQuestions(session.sub)
   res.status(200).json({
-    user: { id: session.sub, email: session.email, emailVerified, naverLinked, kakaoLinked },
+    user: { id: session.sub, email: session.email, emailVerified, naverLinked, kakaoLinked, googleLinked },
     dailyQuestionLimit: DAILY_QUESTION_LIMIT,
     remainingQuestions,
     naverLoginEnabled,
     kakaoLoginEnabled,
+    googleLoginEnabled,
   })
 }

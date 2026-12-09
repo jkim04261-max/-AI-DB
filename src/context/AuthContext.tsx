@@ -15,6 +15,9 @@ export interface AuthUser {
   // 지시서(누리AI 카카오 소셜 로그인 연동): naverLinked와 동일한 이유로
   // 옵셔널.
   kakaoLinked?: boolean
+  // 지시서(누리AI 구글 소셜 로그인 연동): naverLinked/kakaoLinked와 동일한
+  // 이유로 옵셔널.
+  googleLinked?: boolean
 }
 
 interface AuthContextValue {
@@ -53,6 +56,13 @@ interface AuthContextValue {
   linkKakaoAccount: (password: string) => Promise<void>
   cancelKakaoLink: () => Promise<void>
   unlinkKakaoAccount: () => Promise<void>
+  // 지시서(누리AI 구글 소셜 로그인 연동 7번): 네이버·카카오 쪽과 완전히
+  // 같은 역할 — 별도 쿠키(google_link_token)로 서버가 들고 있는 구글
+  // 연결 토큰을 대상으로 동작한다.
+  googleLoginEnabled: boolean
+  linkGoogleAccount: (password: string) => Promise<void>
+  cancelGoogleLink: () => Promise<void>
+  unlinkGoogleAccount: () => Promise<void>
 }
 
 async function parseJsonResponse(res: Response) {
@@ -72,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [remainingQuestions, setRemainingQuestions] = useState<number | null>(null)
   const [naverLoginEnabled, setNaverLoginEnabled] = useState(false)
   const [kakaoLoginEnabled, setKakaoLoginEnabled] = useState(false)
+  const [googleLoginEnabled, setGoogleLoginEnabled] = useState(false)
 
   type MeResponse = {
     user?: AuthUser | null
@@ -79,6 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     remainingQuestions?: number | null
     naverLoginEnabled?: boolean
     kakaoLoginEnabled?: boolean
+    googleLoginEnabled?: boolean
   }
   const applyMeResponse = useCallback((data: MeResponse) => {
     setUser(data.user ?? null)
@@ -86,6 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setRemainingQuestions(data.remainingQuestions ?? null)
     setNaverLoginEnabled(data.naverLoginEnabled ?? false)
     setKakaoLoginEnabled(data.kakaoLoginEnabled ?? false)
+    setGoogleLoginEnabled(data.googleLoginEnabled ?? false)
   }, [])
 
   useEffect(() => {
@@ -217,6 +230,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => {})
   }, [applyMeResponse])
 
+  // 지시서(누리AI 구글 소셜 로그인 연동 4번): linkKakaoAccount/
+  // cancelKakaoLink/unlinkKakaoAccount와 완전히 같은 구조 — 구글 전용
+  // 엔드포인트를 부른다.
+  const linkGoogleAccount = useCallback(async (password: string) => {
+    const res = await fetch('/api/auth/google/link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    })
+    const data = await parseJsonResponse(res)
+    setUser(data.user ?? null)
+    fetch('/api/auth/me')
+      .then((res) => res.json())
+      .then((meData: MeResponse) => applyMeResponse(meData))
+      .catch(() => {})
+  }, [applyMeResponse])
+
+  const cancelGoogleLink = useCallback(async () => {
+    await fetch('/api/auth/login?action=google-link-cancel', { method: 'POST' }).catch(() => {})
+  }, [])
+
+  const unlinkGoogleAccount = useCallback(async () => {
+    const res = await fetch('/api/auth/google/unlink', { method: 'POST' })
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
+    if (!res.ok) {
+      throw new Error(data.error || '연결 해제 중 오류가 발생했어요.')
+    }
+    fetch('/api/auth/me')
+      .then((res) => res.json())
+      .then((meData: MeResponse) => applyMeResponse(meData))
+      .catch(() => {})
+  }, [applyMeResponse])
+
   const deleteAccount = useCallback(async () => {
     const res = await fetch('/api/account/delete', { method: 'DELETE' })
     const data = (await res.json().catch(() => ({}))) as { error?: string }
@@ -249,6 +295,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         linkKakaoAccount,
         cancelKakaoLink,
         unlinkKakaoAccount,
+        googleLoginEnabled,
+        linkGoogleAccount,
+        cancelGoogleLink,
+        unlinkGoogleAccount,
       }}
     >
       {children}

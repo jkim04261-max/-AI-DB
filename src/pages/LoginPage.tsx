@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import PasswordInput from '../components/PasswordInput'
 import NaverLoginButton from '../components/NaverLoginButton'
 import KakaoLoginButton from '../components/KakaoLoginButton'
+import GoogleLoginButton from '../components/GoogleLoginButton'
 
 // 지시서(5번 "인증 취소 및 실패 시 한국어 안내"): api/auth/login.ts의
 // ?action=naver-callback이 실패마다 돌려주는 naverError 코드를 그대로
@@ -32,6 +33,18 @@ const KAKAO_ERROR_MESSAGES: Record<string, string> = {
   failed: '카카오 로그인 중 오류가 발생했어요. 잠시 후 다시 시도해주세요.',
 }
 
+// 지시서(누리AI 구글 소셜 로그인 연동): 네이버·카카오와 완전히 같은
+// 이유로 googleError 코드를 한국어 문구로 옮긴다.
+const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: '구글 로그인을 취소했어요.',
+  invalid_state: '로그인 요청이 만료됐어요. 다시 시도해주세요.',
+  invalid_request: '잘못된 요청이에요. 다시 시도해주세요.',
+  no_email: '구글 계정에서 이메일 정보를 가져올 수 없어요. 다시 시도해주세요.',
+  not_configured: '구글 로그인을 사용할 수 없어요.',
+  rate_limited: '잠시 후 다시 시도해주세요.',
+  failed: '구글 로그인 중 오류가 발생했어요. 잠시 후 다시 시도해주세요.',
+}
+
 export default function LoginPage() {
   const {
     login,
@@ -41,6 +54,9 @@ export default function LoginPage() {
     kakaoLoginEnabled,
     linkKakaoAccount,
     cancelKakaoLink,
+    googleLoginEnabled,
+    linkGoogleAccount,
+    cancelGoogleLink,
   } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -52,20 +68,28 @@ export default function LoginPage() {
       if (naverCode) return NAVER_ERROR_MESSAGES[naverCode] ?? NAVER_ERROR_MESSAGES.failed
       const kakaoCode = searchParams.get('kakaoError')
       if (kakaoCode) return KAKAO_ERROR_MESSAGES[kakaoCode] ?? KAKAO_ERROR_MESSAGES.failed
+      const googleCode = searchParams.get('googleError')
+      if (googleCode) return GOOGLE_ERROR_MESSAGES[googleCode] ?? GOOGLE_ERROR_MESSAGES.failed
       return null
     })(),
   )
   const [submitting, setSubmitting] = useState(false)
 
   // 지시서(PR #180 후속 "네이버 간편 로그인 보안 강화" 2번 "URL 주소창
-  // 토큰 노출 방지" / 누리AI 카카오 소셜 로그인 연동 7번 "인증정보 노출
+  // 토큰 노출 방지" / 누리AI 카카오·구글 소셜 로그인 연동 "인증정보 노출
   // 방지"): 콜백은 이제 토큰 원문이 아니라 플래그만 쿼리로 돌려준다
-  // (`naverLink=1`/`kakaoLink=1`) — 실제 토큰은 서버가 HttpOnly 쿠키로
-  // 들고 있으므로 프런트는 그 값을 아예 모른다. 두 플래그가 동시에
-  // true일 수는 없으므로(한 번에 하나의 소셜 로그인만 진행) naver가
-  // 먼저 매치되면 그쪽을 우선한다.
-  const linkProvider: 'naver' | 'kakao' | null =
-    searchParams.get('naverLink') === '1' ? 'naver' : searchParams.get('kakaoLink') === '1' ? 'kakao' : null
+  // (`naverLink=1`/`kakaoLink=1`/`googleLink=1`) — 실제 토큰은 서버가
+  // HttpOnly 쿠키로 들고 있으므로 프런트는 그 값을 아예 모른다. 세
+  // 플래그가 동시에 true일 수는 없으므로(한 번에 하나의 소셜 로그인만
+  // 진행) naver → kakao → google 순으로 먼저 매치되는 쪽을 우선한다.
+  const linkProvider: 'naver' | 'kakao' | 'google' | null =
+    searchParams.get('naverLink') === '1'
+      ? 'naver'
+      : searchParams.get('kakaoLink') === '1'
+        ? 'kakao'
+        : searchParams.get('googleLink') === '1'
+          ? 'google'
+          : null
   const [linkPassword, setLinkPassword] = useState('')
   const [linkSubmitting, setLinkSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -91,6 +115,8 @@ export default function LoginPage() {
     try {
       if (linkProvider === 'kakao') {
         await linkKakaoAccount(linkPassword)
+      } else if (linkProvider === 'google') {
+        await linkGoogleAccount(linkPassword)
       } else {
         await linkNaverAccount(linkPassword)
       }
@@ -107,6 +133,8 @@ export default function LoginPage() {
     try {
       if (linkProvider === 'kakao') {
         await cancelKakaoLink()
+      } else if (linkProvider === 'google') {
+        await cancelGoogleLink()
       } else {
         await cancelNaverLink()
       }
@@ -116,7 +144,7 @@ export default function LoginPage() {
   }
 
   if (linkProvider) {
-    const providerLabel = linkProvider === 'kakao' ? '카카오' : '네이버'
+    const providerLabel = linkProvider === 'kakao' ? '카카오' : linkProvider === 'google' ? '구글' : '네이버'
     return (
       <div className="mx-auto flex max-w-sm flex-col items-center gap-6 px-4 py-14">
         <img src="/assets/logo.png" alt="누리AI 로고" width={48} height={48} className="h-12 w-12 rounded-2xl object-contain" />
@@ -197,7 +225,7 @@ export default function LoginPage() {
         </button>
       </form>
 
-      {(naverLoginEnabled || kakaoLoginEnabled) && (
+      {(naverLoginEnabled || kakaoLoginEnabled || googleLoginEnabled) && (
         <div className="flex w-full flex-col gap-3">
           <div className="flex items-center gap-2 text-xs text-slate-300">
             <span className="h-px flex-1 bg-slate-200" />
@@ -208,6 +236,9 @@ export default function LoginPage() {
           {/* 지시서(누리AI 카카오 소셜 로그인 연동 2번 "기존 네이버 로그인
               버튼 아래에 노란색 '카카오로 시작하기' 버튼을 추가"): */}
           {kakaoLoginEnabled && <KakaoLoginButton />}
+          {/* 지시서(누리AI 구글 소셜 로그인 연동 2번 "구글로 시작하기
+              버튼을 추가"): */}
+          {googleLoginEnabled && <GoogleLoginButton />}
         </div>
       )}
 

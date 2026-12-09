@@ -462,3 +462,119 @@ test.describe('카카오 계정 연결 확인 화면', () => {
     await expect(page.getByText('카카오 로그인을 취소했어요.')).toBeVisible()
   })
 })
+
+// 지시서(누리AI 구글 소셜 로그인 연동 2~3번 "로그인 및 회원가입 화면에
+// 구글로 시작하기 버튼을 추가" / "Google OAuth 2.0 인증 및 콜백 기능"):
+// 네이버·카카오 버튼 e2e와 완전히 같은 검증 — 실제 구글 인증 서버로는
+// 나가지 않는다.
+test.describe('구글 간편 로그인 버튼', () => {
+  test('환경변수가 설정돼 있으면(googleLoginEnabled:true) 카카오 버튼 아래에 구글 버튼이 보인다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true, kakaoLoginEnabled: true, googleLoginEnabled: true })
+
+    await page.goto('/login')
+    const kakaoButton = page.getByRole('button', { name: '카카오로 시작하기' })
+    const googleButton = page.getByRole('button', { name: '구글로 시작하기' })
+    await expect(kakaoButton).toBeVisible()
+    await expect(googleButton).toBeVisible()
+    // "구글로 시작하기 버튼을 추가" — DOM 순서로 확인한다.
+    const kakaoBox = await kakaoButton.boundingBox()
+    const googleBox = await googleButton.boundingBox()
+    expect(kakaoBox && googleBox && googleBox.y > kakaoBox.y).toBe(true)
+
+    await page.goto('/signup')
+    await expect(page.getByRole('button', { name: '구글로 시작하기' })).toBeVisible()
+  })
+
+  test('환경변수가 없으면(googleLoginEnabled:false) 구글 버튼이 보이지 않는다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, naverLoginEnabled: true, googleLoginEnabled: false })
+
+    await page.goto('/login')
+    await expect(page.getByRole('button', { name: '네이버로 시작하기' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '구글로 시작하기' })).toHaveCount(0)
+  })
+
+  test('구글 버튼을 누르면 /api/auth/google로 이동을 시도한다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, googleLoginEnabled: true })
+    let requested = false
+    await page.route('**/api/auth/google', async (route) => {
+      requested = true
+      await route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' })
+    })
+
+    await page.goto('/login')
+    await page.getByRole('button', { name: '구글로 시작하기' }).click()
+    await page.waitForURL('**/api/auth/google')
+    expect(requested).toBe(true)
+  })
+})
+
+// 지시서(4번 "안전한 본인 확인 절차를 거쳐 계정을 연결" / 7번 "인증정보
+// 노출 방지"): 네이버·카카오 계정 연결 확인 화면 e2e와 완전히 같은
+// 검증 — googleLink=1 플래그만 쿼리로 오고, 토큰 원문은 URL 어디에도
+// 없다.
+test.describe('구글 계정 연결 확인 화면', () => {
+  test('googleLink=1로 돌아오면 일반 로그인 폼 대신 비밀번호 확인 화면을 보여주고, 성공 시 홈으로 이동한다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, googleLoginEnabled: true })
+    let linkRequestBody: Record<string, unknown> | undefined
+    await page.route('**/api/auth/google/link', async (route) => {
+      linkRequestBody = route.request().postDataJSON() as Record<string, unknown>
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: { id: 1, email: 'existing@google.com', emailVerified: true } }),
+      })
+    })
+    await page.route('**/api/auth/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: { id: 1, email: 'existing@google.com', emailVerified: true }, googleLoginEnabled: true }),
+      })
+    })
+    await page.route('**/api/conversations', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversations: [] }) })
+    })
+    await mockEmptyCharacters(page)
+
+    await page.goto('/login?googleLink=1')
+
+    await expect(page.getByText('구글 계정 연결')).toBeVisible()
+    await expect(page.getByPlaceholder('이메일')).toHaveCount(0)
+    await page.getByPlaceholder('기존 계정 비밀번호').fill('correct-password')
+    await page.getByRole('button', { name: '비밀번호 확인하고 연결하기' }).click()
+
+    await expect(page).toHaveURL('/')
+    expect(linkRequestBody).toEqual({ password: 'correct-password' })
+  })
+
+  test('"취소하고 돌아가기"를 누르면 취소 API를 호출하고 로그인 화면으로 돌아간다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, googleLoginEnabled: true })
+    let cancelCalled = false
+    await page.route('**/api/auth/login*', async (route) => {
+      cancelCalled = true
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ cancelled: true }) })
+    })
+
+    await page.goto('/login?googleLink=1')
+    await expect(page.getByText('구글 계정 연결')).toBeVisible()
+    await page.getByRole('button', { name: '취소하고 돌아가기' }).click()
+
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.getByPlaceholder('이메일')).toBeVisible()
+    expect(cancelCalled).toBe(true)
+  })
+
+  test('googleError 코드가 붙어 돌아오면 한국어 안내 문구를 보여준다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null, googleLoginEnabled: true })
+
+    await page.goto('/login?googleError=cancelled')
+
+    await expect(page.getByText('구글 로그인을 취소했어요.')).toBeVisible()
+  })
+})

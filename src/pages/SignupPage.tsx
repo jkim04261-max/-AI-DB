@@ -5,9 +5,10 @@ import { useAuth } from '../context/AuthContext'
 import PasswordInput from '../components/PasswordInput'
 import NaverLoginButton from '../components/NaverLoginButton'
 import KakaoLoginButton from '../components/KakaoLoginButton'
+import GoogleLoginButton from '../components/GoogleLoginButton'
 
 export default function SignupPage() {
-  const { signup, naverLoginEnabled, kakaoLoginEnabled } = useAuth()
+  const { signup, naverLoginEnabled, kakaoLoginEnabled, googleLoginEnabled } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -161,7 +162,7 @@ export default function SignupPage() {
         </button>
       </form>
 
-      {(naverLoginEnabled || kakaoLoginEnabled) && (
+      {(naverLoginEnabled || kakaoLoginEnabled || googleLoginEnabled) && (
         <div className="flex w-full flex-col gap-3">
           <div className="flex items-center gap-2 text-xs text-slate-300">
             <span className="h-px flex-1 bg-slate-200" />
@@ -170,6 +171,7 @@ export default function SignupPage() {
           </div>
           {naverLoginEnabled && <NaverLoginButton />}
           {kakaoLoginEnabled && <KakaoLoginButton />}
+          {googleLoginEnabled && <GoogleLoginButton />}
         </div>
       )}
 

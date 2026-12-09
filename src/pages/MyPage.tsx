@@ -12,7 +12,16 @@ const COMPANION_LABEL = { nuri: '누리', duri: '두리' } as const
 const STAGE_LABEL = { child: '어린이', adult: '성인' } as const
 
 export default function MyPage() {
-  const { user, loading, logout, deleteAccount, resendVerificationEmail, unlinkNaverAccount, unlinkKakaoAccount } = useAuth()
+  const {
+    user,
+    loading,
+    logout,
+    deleteAccount,
+    resendVerificationEmail,
+    unlinkNaverAccount,
+    unlinkKakaoAccount,
+    unlinkGoogleAccount,
+  } = useAuth()
   const { chats } = useChats()
   const { characters } = useGrowth()
   const navigate = useNavigate()
@@ -30,6 +39,9 @@ export default function MyPage() {
   // 지시서(누리AI 카카오 소셜 로그인 연동).
   const [unlinkingKakao, setUnlinkingKakao] = useState(false)
   const [unlinkKakaoMessage, setUnlinkKakaoMessage] = useState<string | null>(null)
+  // 지시서(누리AI 구글 소셜 로그인 연동).
+  const [unlinkingGoogle, setUnlinkingGoogle] = useState(false)
+  const [unlinkGoogleMessage, setUnlinkGoogleMessage] = useState<string | null>(null)
 
   const handleResendVerification = async () => {
     setResending(true)
@@ -67,6 +79,19 @@ export default function MyPage() {
       setUnlinkKakaoMessage(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했어요.')
     } finally {
       setUnlinkingKakao(false)
+    }
+  }
+
+  const handleUnlinkGoogle = async () => {
+    setUnlinkingGoogle(true)
+    setUnlinkGoogleMessage(null)
+    try {
+      await unlinkGoogleAccount()
+      setUnlinkGoogleMessage('구글 계정 연결을 해제했어요.')
+    } catch (err) {
+      setUnlinkGoogleMessage(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했어요.')
+    } finally {
+      setUnlinkingGoogle(false)
     }
   }
 
@@ -190,6 +215,22 @@ export default function MyPage() {
             </div>
           )}
           {unlinkKakaoMessage && <p className="mt-1 text-xs text-slate-500">{unlinkKakaoMessage}</p>}
+          {user.googleLinked && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="inline-block rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700">
+                구글 계정 연결됨
+              </span>
+              <button
+                type="button"
+                onClick={handleUnlinkGoogle}
+                disabled={unlinkingGoogle}
+                className="text-xs font-semibold text-slate-500 hover:underline disabled:opacity-60"
+              >
+                {unlinkingGoogle ? '해제 중...' : '연결 해제'}
+              </button>
+            </div>
+          )}
+          {unlinkGoogleMessage && <p className="mt-1 text-xs text-slate-500">{unlinkGoogleMessage}</p>}
         </div>
       </div>
 
