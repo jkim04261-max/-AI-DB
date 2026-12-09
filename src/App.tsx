@@ -12,6 +12,7 @@ import TemplatesPage from './pages/TemplatesPage'
 import FavoritesPage from './pages/FavoritesPage'
 import SettingsPage from './pages/SettingsPage'
 import MyPage from './pages/MyPage'
+import BillingPage from './pages/BillingPage'
 import LoginPage from './pages/LoginPage'
 import SignupPage from './pages/SignupPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
@@ -53,6 +54,7 @@ export default function App() {
       <Route path="/favorites" element={<FavoritesPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/mypage" element={<MyPage />} />
+      <Route path="/mypage/billing" element={<BillingPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
