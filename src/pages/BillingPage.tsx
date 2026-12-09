@@ -1,16 +1,10 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { ChevronLeft, Check, CreditCard, Receipt, Gift, Sparkles, Mail } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { ChevronLeft, Check, CreditCard, Receipt, Sparkles, Mail, Store } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useComingSoonNotice } from '../lib/comingSoon'
 import ComingSoonToast from '../components/ComingSoonToast'
-import {
-  BILLING_PLANS,
-  AI_PASS_PRODUCTS,
-  ITEM_SHOP_PRODUCTS,
-  GROWTH_BOOSTER_PRODUCTS,
-  type StoreProduct,
-} from '../data/billingPlans'
+import { BILLING_PLANS, AI_PASS_PRODUCTS, type StoreProduct } from '../data/billingPlans'
 
 // 지시서(누리AI 결제시스템 1단계 — 마이페이지 결제관리 UI 구축): 이
 // 화면 전체가 "UI 구조만" 구현하는 1단계 범위다 — 실제 PG 연동·카드
@@ -119,25 +113,10 @@ export default function BillingPage() {
         </div>
       </div>
 
-      {/* 보유 유료 이용권 + 보유 성장 포인트 — 둘 다 실제 데이터가 없어
-          가짜 숫자를 보여주지 않고 "준비 중" 빈 상태만 표시한다. */}
-      <div className="grid grid-cols-2 gap-4">
-        <div className="flex flex-col gap-1 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-          <p className="text-xs font-medium text-slate-400 dark:text-slate-500">보유 유료 이용권</p>
-          <p className="text-lg font-bold text-slate-900 dark:text-white">0개</p>
-          <p className="text-[11px] text-slate-400 dark:text-slate-500">준비 중인 기능이에요</p>
-        </div>
-        <div className="flex flex-col gap-1 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-          <p className="text-xs font-medium text-slate-400 dark:text-slate-500">보유 성장 포인트</p>
-          <p className="text-lg font-bold text-slate-900 dark:text-white">0P</p>
-          <p className="text-[11px] text-slate-400 dark:text-slate-500">유료 이용권과는 별도로 운영돼요</p>
-        </div>
-      </div>
-
       {/* 요금제 비교 및 업그레이드 */}
       <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
         <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">요금제 비교 및 업그레이드</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {BILLING_PLANS.map((plan) => (
             <div
               key={plan.id}
@@ -182,8 +161,7 @@ export default function BillingPage() {
         </p>
       </div>
 
-      {/* AI 추가 이용권 / 아이템 상점 / 성장 부스터 — 서로 다른 독립
-          상품 유형이라는 지시서 요구에 따라 섹션을 분리한다. */}
+      {/* AI 추가 이용권 — 원화(₩) 결제 상품. */}
       <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
         <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">AI 추가 이용권 구매</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -193,23 +171,21 @@ export default function BillingPage() {
         </div>
       </div>
 
-      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
-        <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">아이템 상점</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {ITEM_SHOP_PRODUCTS.map((p) => (
-            <ProductCard key={p.id} product={p} icon={<Gift size={18} />} onBuy={showComingSoon} />
-          ))}
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
-        <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">성장 부스터 구매</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {GROWTH_BOOSTER_PRODUCTS.map((p) => (
-            <ProductCard key={p.id} product={p} icon={<Sparkles size={18} />} onBuy={showComingSoon} />
-          ))}
-        </div>
-      </div>
+      {/* 지시서(PR #186 3~4번): 의상·배경·성장 부스터 등 게임 아이템은
+          여기서 따로 팔지 않고, 이미 있는 AI 키우기 내부 만능마켓
+          (가상용돈 결제)으로 안내만 한다 — 중복 제작 금지. */}
+      <Link
+        to="/grow"
+        className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+      >
+        <span className="flex items-center gap-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
+          <Store size={18} />
+          의상·배경·성장 부스터는 AI 키우기 만능마켓에서
+        </span>
+        <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
+          만능마켓 가기
+        </span>
+      </Link>
 
       {/* 결제수단 관리 */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
