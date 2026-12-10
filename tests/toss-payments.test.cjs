@@ -460,6 +460,94 @@ async function run() {
     t.assert(meRes.body.tossTestMode === true, '/api/auth/me도 테스트 결제 모드 여부를 내려준다')
   }
 
+  // =========================================================================
+  // 추가 점검 — "토스 API 키와 SDK 호환성": 이 코드는 결제창 SDK v1을
+  // 쓰므로 개별 연동 키(test_sk_/test_ck_)와만 짝을 맞춘다. 결제위젯
+  // (주문서형) 키(test_gsk_/test_gck_)를 잘못 등록하면 결제창 자체가
+  // 못 뜨는데도 서버는 주문을 계속 만들어 버릴 수 있다 — 같은 "설정
+  // 안 됨" 경로로 미리 비활성화해야 한다.
+  // =========================================================================
+
+  // --- 결제위젯(주문서형) 시크릿 키(test_gsk_)는 개별 연동 키가
+  // 아니므로, 있어도 결제 기능이 비활성화된다. ---
+  mock.reset()
+  mock.seedUser(100, { email: 'widgetkey@test.com' })
+  {
+    process.env.TOSS_SECRET_KEY = 'test_gsk_dummy_widget_key'
+    const meRes = mockRes()
+    await meHandler({ method: 'GET', headers: {} }, meRes)
+    t.assert(meRes.body.tossPaymentsEnabled === false, '결제위젯(주문서형) 시크릿 키(test_gsk_)는 결제창 SDK v1과 호환되지 않아 비활성화된다')
+
+    const cookie = cookieHeaderFor(auth, 100, 0, 'widgetkey@test.com')
+    const checkoutRes = mockRes()
+    await meHandler(
+      { method: 'POST', query: { action: 'billing-checkout' }, body: { productType: 'subscription', productId: 'pro' }, headers: { cookie } },
+      checkoutRes,
+    )
+    t.assert(checkoutRes.statusCode === 503, '결제위젯 키만 있는 상태로는 체크아웃 자체가 503으로 막힌다(주문이 쌓이지 않는다)')
+  }
+
+  // --- 개별 연동 시크릿 키(test_sk_)와 결제위젯 클라이언트 키
+  // (test_gck_)를 섞으면 — 서버 키만 보면 정상이지만, 짝이 맞는
+  // 클라이언트 키가 없어 결제창이 못 뜨는 조합이다. 토스에 확인을
+  // 보내보기 전에 이 조합도 비활성화한다. ---
+  mock.reset()
+  mock.seedUser(101, { email: 'mismatched@test.com' })
+  {
+    process.env.TOSS_SECRET_KEY = 'test_sk_dummy'
+    process.env.VITE_TOSS_CLIENT_KEY = 'test_gck_dummy_widget_client_key'
+    const meRes = mockRes()
+    await meHandler({ method: 'GET', headers: {} }, meRes)
+    t.assert(meRes.body.tossPaymentsEnabled === false, '서버는 개별 연동 키라도 클라이언트 키가 결제위젯 계열이면 짝이 안 맞으므로 비활성화된다')
+    delete process.env.VITE_TOSS_CLIENT_KEY
+  }
+
+  // --- 둘 다 개별 연동 키 계열이어도 테스트/라이브 모드가 다르면(예:
+  // 시크릿은 테스트, 클라이언트는 라이브) 역시 비활성화한다. ---
+  mock.reset()
+  mock.seedUser(102, { email: 'modemismatch@test.com' })
+  {
+    process.env.TOSS_SECRET_KEY = 'test_sk_dummy'
+    process.env.VITE_TOSS_CLIENT_KEY = 'live_ck_dummy'
+    const meRes = mockRes()
+    await meHandler({ method: 'GET', headers: {} }, meRes)
+    t.assert(meRes.body.tossPaymentsEnabled === false, '시크릿 키는 테스트, 클라이언트 키는 라이브처럼 모드가 다르면 비활성화된다')
+    delete process.env.VITE_TOSS_CLIENT_KEY
+  }
+
+  // --- 둘 다 개별 연동 키 계열이고 같은(테스트) 모드면 정상 동작한다
+  // (기존 정상 플로우가 이 검증으로 깨지지 않는지 확인). ---
+  mock.reset()
+  mock.seedUser(103, { email: 'matchedpair@test.com' })
+  {
+    process.env.TOSS_SECRET_KEY = 'test_sk_dummy'
+    process.env.VITE_TOSS_CLIENT_KEY = 'test_ck_dummy'
+    const meRes = mockRes()
+    await meHandler({ method: 'GET', headers: {} }, meRes)
+    t.assert(meRes.body.tossPaymentsEnabled === true, '둘 다 개별 연동 키 계열이고 같은 테스트 모드면 정상적으로 켜진다')
+
+    const cookie = cookieHeaderFor(auth, 103, 0, 'matchedpair@test.com')
+    const checkoutRes = mockRes()
+    await meHandler(
+      { method: 'POST', query: { action: 'billing-checkout' }, body: { productType: 'subscription', productId: 'standard' }, headers: { cookie } },
+      checkoutRes,
+    )
+    t.assert(checkoutRes.statusCode === 200, '정상 짝이 맞는 키 조합에서는 체크아웃이 여전히 정상 동작한다')
+    delete process.env.VITE_TOSS_CLIENT_KEY
+  }
+
+  // --- 키 문자열 자체는 어떤 로그·응답에도 그대로 노출되지 않는다
+  // (코드 검토 — console 호출부에 실제 키 변수를 넘기지 않는지). ---
+  {
+    const fs = require('fs')
+    const tossSrc = fs.readFileSync(require('path').join(__dirname, '..', 'api/_lib/tossPayments.ts'), 'utf8')
+    const consoleLines = tossSrc.split('\n').filter((l) => l.includes('console.'))
+    t.assert(
+      consoleLines.every((l) => !l.includes('secretKey') && !l.includes('clientKey')),
+      '키 호환성 검증 로그도 secretKey/clientKey 변수를 그대로 출력하지 않는다',
+    )
+  }
+
   clearTossEnv()
   return t.summary()
 }

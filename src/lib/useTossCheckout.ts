@@ -39,8 +39,27 @@ export interface CheckoutProduct {
 // 키 — 토스 공식 문서상 프런트에 노출해도 되는 키)가 빌드 환경에 없으면
 // 절대 지어내지 않고 null — 호출부가 "결제 기능을 쓸 수 없음"으로
 // 처리한다.
+//
+// 지시서(PR #189 추가 점검 — "토스 API 키와 SDK v1 호환성"): 위
+// TOSS_SDK_URL이 로드하는 결제창 SDK v1은 개별 연동 클라이언트 키
+// (test_ck_.../live_ck_...)와만 짝을 맞춘다 — 결제위젯(주문서형) 키
+// (test_gck_.../live_gck_...)는 SDK v2(결제위젯) 전용이라 이 SDK로는
+// 결제창 자체가 못 뜨거나 바로 실패한다(실제 값은 콘솔에 남기지 않고
+// 접두어만 검사한다). 형식이 다르면 "결제 기능을 쓸 수 없음"과 같은
+// 경로로 비활성화해, 실제로는 못 쓸 키로 체크아웃을 시도하다가
+// 주문만 쌓이는 일을 막는다(api/_lib/tossPayments.ts의 getTossConfig
+// 서버 쪽 검증과 같은 판단 기준).
+function isIndividualIntegrationKeyFormat(key: string): boolean {
+  return /^(test|live)_ck_/.test(key)
+}
+
 export function getTossClientKey(): string | null {
-  return import.meta.env.VITE_TOSS_CLIENT_KEY || null
+  const key = import.meta.env.VITE_TOSS_CLIENT_KEY || null
+  if (key && !isIndividualIntegrationKeyFormat(key)) {
+    console.error('[useTossCheckout] VITE_TOSS_CLIENT_KEY가 개별 연동 키 형식(test_ck_/live_ck_)이 아니에요 — 결제창 SDK v1과 호환되지 않아 결제 기능을 비활성화합니다.')
+    return null
+  }
+  return key
 }
 
 export function isTossCheckoutAvailable(): boolean {
