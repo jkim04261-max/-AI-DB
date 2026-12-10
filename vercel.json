@@ -17,6 +17,9 @@
     { "src": "/api/auth/google/callback", "dest": "/api/auth/login?action=google-callback" },
     { "src": "/api/auth/google/link", "dest": "/api/auth/login?action=google-link" },
     { "src": "/api/auth/google/unlink", "dest": "/api/auth/login?action=google-unlink" },
+    { "src": "/api/billing/checkout", "dest": "/api/auth/me?action=billing-checkout" },
+    { "src": "/api/billing/confirm", "dest": "/api/auth/me?action=billing-confirm" },
+    { "src": "/api/billing/orders", "dest": "/api/auth/me?action=billing-orders" },
     { "handle": "filesystem" },
     { "src": "^(?!/api/).*", "dest": "/index.html" }
   ]

@@ -68,6 +68,7 @@ interface AuthContextValue {
   // 서버가 항상 'free'를 내려준다(api/_lib/billing.ts의 getUserPlan).
   subscriptionPlan: 'free' | 'standard' | 'pro' | 'ultra'
   currentPeriodEnd: string | null
+  tossPaymentsEnabled: boolean
 }
 
 async function parseJsonResponse(res: Response) {
@@ -90,6 +91,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [googleLoginEnabled, setGoogleLoginEnabled] = useState(false)
   const [subscriptionPlan, setSubscriptionPlan] = useState<'free' | 'standard' | 'pro' | 'ultra'>('free')
   const [currentPeriodEnd, setCurrentPeriodEnd] = useState<string | null>(null)
+  // 지시서(누리AI PR #188 — PG 테스트 결제 연동): TOSS_SECRET_KEY(서버)가
+  // 없으면 서버가 항상 false를 내려준다 — 네이버/카카오/구글 로그인과
+  // 같은 "설정 안 됨 → 기능 비활성화" 패턴.
+  const [tossPaymentsEnabled, setTossPaymentsEnabled] = useState(false)
 
   type MeResponse = {
     user?: AuthUser | null
@@ -98,6 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     naverLoginEnabled?: boolean
     kakaoLoginEnabled?: boolean
     googleLoginEnabled?: boolean
+    tossPaymentsEnabled?: boolean
     subscriptionPlan?: 'free' | 'standard' | 'pro' | 'ultra'
     currentPeriodEnd?: string | null
   }
@@ -108,6 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setNaverLoginEnabled(data.naverLoginEnabled ?? false)
     setKakaoLoginEnabled(data.kakaoLoginEnabled ?? false)
     setGoogleLoginEnabled(data.googleLoginEnabled ?? false)
+    setTossPaymentsEnabled(data.tossPaymentsEnabled ?? false)
     setSubscriptionPlan(data.subscriptionPlan ?? 'free')
     setCurrentPeriodEnd(data.currentPeriodEnd ?? null)
   }, [])
@@ -312,6 +319,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         unlinkGoogleAccount,
         subscriptionPlan,
         currentPeriodEnd,
+        tossPaymentsEnabled,
       }}
     >
       {children}

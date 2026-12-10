@@ -971,7 +971,7 @@ export function ensureBillingTables() {
           order_no TEXT NOT NULL UNIQUE,
           pg_payment_id TEXT UNIQUE,
           pg_provider TEXT,
-          plan_id TEXT NOT NULL CHECK (plan_id IN ('standard', 'pro', 'ultra')),
+          plan_id TEXT CHECK (plan_id IN ('standard', 'pro', 'ultra')),
           amount_krw INTEGER NOT NULL,
           kind TEXT NOT NULL CHECK (kind IN ('subscribe', 'renew', 'refund')) DEFAULT 'subscribe',
           status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'failed', 'refunded', 'canceled')) DEFAULT 'pending',
@@ -983,6 +983,27 @@ export function ensureBillingTables() {
         CREATE INDEX IF NOT EXISTS billing_orders_user_id_created_at_idx
           ON billing_orders (user_id, created_at DESC)
       `
+
+      // 지시서(누리AI PR #188 — PG 테스트 결제 연동 4번 "STANDARD·PRO·
+      // ULTRA 요금제와 AI 추가 이용권의 테스트 결제 흐름을 구현"):
+      // billing_orders 하나로 "요금제 구독"과 "AI 추가 이용권" 두 상품
+      // 유형을 모두 기록해야 해서, plan_id(요금제 전용, 위에서 NOT NULL
+      // 제약을 없앴다)만으로는 AI 이용권 주문을 표현할 수 없다 —
+      // product_type/product_id를 추가해 구분한다. 기존 행이 전혀 없는
+      // 테이블(PR #187에서 실제로 쓰는 코드가 없었다)이라 ALTER로
+      // 추가해도 데이터 손실·마이그레이션 위험이 없다(지시서 9번 "기존
+      // 데이터를 삭제하거나 초기화하지 않는 방식").
+      await sql`ALTER TABLE billing_orders ADD COLUMN IF NOT EXISTS product_type TEXT NOT NULL DEFAULT 'subscription'`
+      await sql`ALTER TABLE billing_orders DROP CONSTRAINT IF EXISTS billing_orders_product_type_check`
+      await sql`
+        ALTER TABLE billing_orders ADD CONSTRAINT billing_orders_product_type_check
+          CHECK (product_type IN ('subscription', 'ai_pass'))
+      `
+      // AI 이용권 상품 id(예: 'ai-pass-10')를 담는다 — 구독 주문에서는
+      // null이다. 자유 문자열 CHECK는 걸지 않는다(상품 목록이
+      // src/data/billingPlans.ts에서만 바뀌므로, DB CHECK로 이중
+      // 관리하면 상품 추가 때마다 마이그레이션이 또 필요해진다).
+      await sql`ALTER TABLE billing_orders ADD COLUMN IF NOT EXISTS product_id TEXT`
     })().catch((err) => {
       billingTablesReady = null
       throw err
@@ -1207,10 +1228,12 @@ export interface BillingOrderRow {
   order_no: string
   pg_payment_id: string | null
   pg_provider: string | null
-  plan_id: PaidPlanId
+  plan_id: PaidPlanId | null
   amount_krw: number
   kind: 'subscribe' | 'renew' | 'refund'
   status: 'pending' | 'paid' | 'failed' | 'refunded' | 'canceled'
+  product_type: 'subscription' | 'ai_pass'
+  product_id: string | null
   created_at: string
   updated_at: string
 }
