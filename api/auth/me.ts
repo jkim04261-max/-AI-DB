@@ -5,7 +5,118 @@ import { DAILY_QUESTION_LIMIT, getRemainingQuestions, isDailyLimitEnabled } from
 import { isNaverLoginConfigured } from '../_lib/naverOAuth'
 import { isKakaoLoginConfigured } from '../_lib/kakaoOAuth'
 import { isGoogleLoginConfigured } from '../_lib/googleOAuth'
-import { getUserPlan } from '../_lib/billing'
+import { getUserPlan, createPendingOrder, confirmOrderPayment, listUserOrders, InvalidProductError, type BillingProductType } from '../_lib/billing'
+import { isTossPaymentsConfigured } from '../_lib/tossPayments'
+import { tooManyRecentHits, recordHit, clientIp } from '../_lib/rateLimit'
+
+// 지시서(누리AI PR #188 — PG 테스트 결제 연동): api/auth/login.ts의
+// naver/kakao/google와 완전히 같은 이유(Vercel Hobby 플랜 서버리스
+// 함수 12개 한도 — 이미 꽉 차 있다)로 새 최상위 api 파일을 만들지
+// 않고, "지금 로그인한 사용자 정보"를 다루는 이 파일에 ?action=
+// billing-* 세 개를 더 다중화한다. 기존 GET(동작 없음, 프로필 조회)
+// 호출은 전혀 바뀌지 않는다.
+async function handleBillingCheckout(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+  const session = await getSessionUser(req)
+  if (!session) {
+    res.status(401).json({ error: '로그인이 필요해요.' })
+    return
+  }
+  if (!isTossPaymentsConfigured()) {
+    res.status(503).json({ error: '결제 기능을 사용할 수 없어요.' })
+    return
+  }
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`billing-checkout:${ip}`, 20, 10 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`billing-checkout:${ip}`)
+
+  const { productType, productId } = (req.body ?? {}) as { productType?: unknown; productId?: unknown }
+  if ((productType !== 'subscription' && productType !== 'ai_pass') || typeof productId !== 'string') {
+    res.status(400).json({ error: '잘못된 요청이에요.' })
+    return
+  }
+  try {
+    const order = await createPendingOrder(session.sub, productType as BillingProductType, productId)
+    res.status(200).json(order)
+  } catch (err) {
+    if (err instanceof InvalidProductError) {
+      res.status(400).json({ error: '아직 구매할 수 없는 상품이에요.' })
+      return
+    }
+    console.error('[api/auth/me:billing-checkout] unexpected error', err)
+    res.status(500).json({ error: '주문을 생성하는 중 오류가 발생했어요.' })
+  }
+}
+
+async function handleBillingConfirm(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+  const session = await getSessionUser(req)
+  if (!session) {
+    res.status(401).json({ error: '로그인이 필요해요.' })
+    return
+  }
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`billing-confirm:${ip}`, 20, 10 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`billing-confirm:${ip}`)
+
+  const { orderNo, paymentKey, amount } = (req.body ?? {}) as { orderNo?: unknown; paymentKey?: unknown; amount?: unknown }
+  if (typeof orderNo !== 'string' || typeof paymentKey !== 'string' || typeof amount !== 'number') {
+    res.status(400).json({ error: '잘못된 요청이에요.' })
+    return
+  }
+  try {
+    const result = await confirmOrderPayment(session.sub, orderNo, paymentKey, amount)
+    if (!result.ok) {
+      res.status(400).json({ error: result.error ?? '결제 승인에 실패했어요.' })
+      return
+    }
+    res.status(200).json({ ok: true, alreadyProcessed: result.alreadyProcessed })
+  } catch (err) {
+    console.error('[api/auth/me:billing-confirm] unexpected error', err)
+    res.status(500).json({ error: '결제 확인 중 오류가 발생했어요.' })
+  }
+}
+
+async function handleBillingOrders(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+  const session = await getSessionUser(req)
+  if (!session) {
+    res.status(401).json({ error: '로그인이 필요해요.' })
+    return
+  }
+  try {
+    const orders = await listUserOrders(session.sub)
+    res.status(200).json({
+      orders: orders.map((o) => ({
+        orderNo: o.order_no,
+        productType: o.product_type,
+        productId: o.product_id,
+        planId: o.plan_id,
+        amountKrw: o.amount_krw,
+        status: o.status,
+        createdAt: o.created_at,
+      })),
+    })
+  } catch (err) {
+    console.error('[api/auth/me:billing-orders] unexpected error', err)
+    res.status(500).json({ error: '결제내역을 불러오지 못했어요.' })
+  }
+}
 
 // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장):
 // getSessionUser가 돌려주는 세션 페이로드에는 email_verified가 없다
@@ -14,6 +125,11 @@ import { getUserPlan } from '../_lib/billing'
 // 엔드포인트에서만 별도로 조회한다. getSessionUser 자체의 반환 모양은
 // 바꾸지 않는다(다른 호출부가 아주 많아 위험도가 높다).
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const action = typeof req.query?.action === 'string' ? req.query.action : undefined
+  if (action === 'billing-checkout') return handleBillingCheckout(req, res)
+  if (action === 'billing-confirm') return handleBillingConfirm(req, res)
+  if (action === 'billing-orders') return handleBillingOrders(req, res)
+
   const session = await getSessionUser(req)
   // 지시서(누리AI 신규 개발 PR — 네이버/카카오 간편 로그인 4번 "환경변수가
   // 누락된 경우 ... 로그인 기능만 안전하게 비활성화한다"): 로그인 여부와
@@ -23,9 +139,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const naverLoginEnabled = isNaverLoginConfigured()
   const kakaoLoginEnabled = isKakaoLoginConfigured()
   const googleLoginEnabled = isGoogleLoginConfigured()
+  const tossPaymentsEnabled = isTossPaymentsConfigured()
 
   if (!session) {
-    res.status(200).json({ user: null, naverLoginEnabled, kakaoLoginEnabled, googleLoginEnabled })
+    res.status(200).json({ user: null, naverLoginEnabled, kakaoLoginEnabled, googleLoginEnabled, tossPaymentsEnabled })
     return
   }
 
@@ -62,6 +179,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       naverLoginEnabled,
       kakaoLoginEnabled,
       googleLoginEnabled,
+      tossPaymentsEnabled,
       subscriptionPlan: plan.planId,
       subscriptionStatus: plan.status,
       currentPeriodEnd: plan.currentPeriodEnd,
@@ -77,6 +195,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     naverLoginEnabled,
     kakaoLoginEnabled,
     googleLoginEnabled,
+    tossPaymentsEnabled,
     subscriptionPlan: plan.planId,
     subscriptionStatus: plan.status,
     currentPeriodEnd: plan.currentPeriodEnd,

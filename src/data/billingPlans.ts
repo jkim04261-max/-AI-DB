@@ -79,7 +79,12 @@ export interface StoreProduct {
 // 있었다 — 이 파일은 더 이상 그 상품들을 중복 정의하지 않는다.
 // AI 추가 이용권(원화 결제 상품, 만능마켓의 가상용돈 이용권 판매와는
 // 전혀 다른 통화·결제 수단)만 남긴다.
+// 지시서(누리AI PR #188 — PG 테스트 결제 연동 4번 "AI 추가 이용권의
+// 테스트 결제 흐름을 구현"): 테스트 결제가 실제로 동작하려면 0원보다
+// 큰 금액이 필요해 임시 기획가격을 넣었다(지시서 6번 "요금제 가격은
+// 임시 기획가격으로 표시" — 요금제와 같은 원칙을 이용권에도 적용).
+// api/_lib/billing.ts의 AI_PASS_PRICE_KRW와 반드시 같은 값으로 맞춘다.
 export const AI_PASS_PRODUCTS: StoreProduct[] = [
-  { id: 'ai-pass-10', name: 'AI 질문 10회 추가권', description: '오늘 하루, 질문 10회를 더 쓸 수 있어요', priceKrw: null },
-  { id: 'ai-pass-30', name: 'AI 질문 30회 추가권', description: '오늘 하루, 질문 30회를 더 쓸 수 있어요', priceKrw: null },
+  { id: 'ai-pass-10', name: 'AI 질문 10회 추가권', description: '오늘 하루, 질문 10회를 더 쓸 수 있어요', priceKrw: 1000 },
+  { id: 'ai-pass-30', name: 'AI 질문 30회 추가권', description: '오늘 하루, 질문 30회를 더 쓸 수 있어요', priceKrw: 2500 },
 ]

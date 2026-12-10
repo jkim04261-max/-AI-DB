@@ -1615,6 +1615,77 @@ function sql(strings, ...values) {
     })
   }
 
+  // --- api/_lib/billing.ts: createPendingOrder/confirmOrderPayment/
+  // listUserOrders (PR #188 — PG 테스트 결제 연동) ---
+  if (has(text, 'INSERT INTO billing_orders')) {
+    const [userId, orderNo, planId, amountKrw, productType, productId] = values
+    const now = new Date().toISOString()
+    state.billingOrders.push({
+      id: state.nextBillingOrderId++,
+      user_id: userId,
+      order_no: orderNo,
+      pg_payment_id: null,
+      pg_provider: null,
+      plan_id: planId,
+      amount_krw: amountKrw,
+      kind: 'subscribe',
+      status: 'pending',
+      product_type: productType,
+      product_id: productId,
+      created_at: now,
+      updated_at: now,
+    })
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'SELECT * FROM billing_orders WHERE order_no =') && has(text, 'AND user_id =')) {
+    const [orderNo, userId] = values
+    const row = state.billingOrders.find((o) => o.order_no === orderNo && o.user_id === userId)
+    return Promise.resolve({ rows: row ? [row] : [] })
+  }
+  if (has(text, "UPDATE billing_orders SET status = 'failed'")) {
+    const [orderNo] = values
+    const row = state.billingOrders.find((o) => o.order_no === orderNo && o.status === 'pending')
+    if (row) {
+      row.status = 'failed'
+      row.updated_at = new Date().toISOString()
+    }
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, "SET status = 'paid'") && has(text, 'pg_payment_id =')) {
+    const [paymentKey, orderNo] = values
+    const row = state.billingOrders.find((o) => o.order_no === orderNo && o.status === 'pending')
+    if (!row) return Promise.resolve({ rows: [] })
+    row.status = 'paid'
+    row.pg_payment_id = paymentKey
+    row.pg_provider = 'toss'
+    row.updated_at = new Date().toISOString()
+    return Promise.resolve({ rows: [{ id: row.id }] })
+  }
+  if (has(text, 'SELECT * FROM billing_orders WHERE user_id =') && has(text, 'ORDER BY created_at DESC')) {
+    const [userId] = values
+    const rows = state.billingOrders
+      .filter((o) => o.user_id === userId)
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .slice(0, 50)
+    return Promise.resolve({ rows })
+  }
+  if (has(text, 'INSERT INTO user_subscriptions') && has(text, 'ON CONFLICT (user_id) DO UPDATE')) {
+    const [userId, planId, periodEnd] = values
+    const now = new Date().toISOString()
+    const existing = state.userSubscriptions.get(userId)
+    state.userSubscriptions.set(userId, {
+      user_id: userId,
+      plan_id: planId,
+      status: 'active',
+      started_at: existing?.started_at ?? now,
+      current_period_end: periodEnd,
+      canceled_at: null,
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+    })
+    return Promise.resolve({ rows: [] })
+  }
+
   throw new Error(`mock-postgres: unhandled statement: ${text}`)
 }
 

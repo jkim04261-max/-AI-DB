@@ -1,0 +1,110 @@
+import { useCallback, useState } from 'react'
+
+// 지시서(누리AI PR #188 — PG 테스트 결제 연동): 토스페이먼츠 결제창은
+// 토스 도메인에서 뜨고 카드 입력도 그 안에서 끝난다 — 우리 프런트
+// 코드는 결제창을 "띄우는" 역할만 하고 카드번호·CVC를 한 번도 만지지
+// 않는다(지시서 9번). SDK는 npm 설치 없이 CDN에서 한 번만 불러온다.
+const TOSS_SDK_URL = 'https://js.tosspayments.com/v1/payment'
+
+declare global {
+  interface Window {
+    TossPayments?: (clientKey: string) => {
+      requestPayment: (method: string, params: Record<string, unknown>) => Promise<void>
+    }
+  }
+}
+
+let sdkLoadPromise: Promise<void> | null = null
+function loadTossSdk(): Promise<void> {
+  if (window.TossPayments) return Promise.resolve()
+  if (!sdkLoadPromise) {
+    sdkLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = TOSS_SDK_URL
+      script.onload = () => resolve()
+      script.onerror = () => reject(new Error('TOSS_SDK_LOAD_FAILED'))
+      document.head.appendChild(script)
+    })
+  }
+  return sdkLoadPromise
+}
+
+export interface CheckoutProduct {
+  productType: 'subscription' | 'ai_pass'
+  productId: string
+}
+
+// 지시서("테스트 키가 준비되지 않았다면 임의의 키를 만들지 말고 필요한
+// 설정 항목만 보고하세요"): VITE_TOSS_CLIENT_KEY(공개 가능한 클라이언트
+// 키 — 토스 공식 문서상 프런트에 노출해도 되는 키)가 빌드 환경에 없으면
+// 절대 지어내지 않고 null — 호출부가 "결제 기능을 쓸 수 없음"으로
+// 처리한다.
+export function getTossClientKey(): string | null {
+  return import.meta.env.VITE_TOSS_CLIENT_KEY || null
+}
+
+export function isTossCheckoutAvailable(): boolean {
+  return getTossClientKey() !== null
+}
+
+export function useTossCheckout() {
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // 지시서(5번 "결제 승인 결과를 서버에서 검증하고 주문번호·결제금액·
+  // 회원 ID를 대조"): 여기서 하는 일은 "서버가 발급한 주문을 토스
+  // 결제창에 넘기는 것"뿐이다 — 실제 승인/검증은 전부
+  // /api/billing/confirm(서버)에서 일어난다(BillingPage의 콜백 처리
+  // 참고). successUrl/failUrl은 항상 지금 페이지(마이페이지 결제관리)
+  // 로 돌아오게 해, 토스가 쿼리 파라미터로 붙여주는 paymentKey/
+  // orderId/amount를 그 화면이 받아 confirm을 호출한다.
+  const startCheckout = useCallback(async (product: CheckoutProduct, customerEmail?: string) => {
+    setError(null)
+    const clientKey = getTossClientKey()
+    if (!clientKey) {
+      setError('결제 기능을 사용할 수 없어요.')
+      return
+    }
+    setLoading(true)
+    try {
+      const checkoutRes = await fetch('/api/billing/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(product),
+      })
+      const checkoutData = (await checkoutRes.json().catch(() => ({}))) as {
+        orderNo?: string
+        amountKrw?: number
+        orderName?: string
+        error?: string
+      }
+      if (!checkoutRes.ok || !checkoutData.orderNo) {
+        throw new Error(checkoutData.error || '주문을 생성하지 못했어요.')
+      }
+
+      await loadTossSdk()
+      const tossPayments = window.TossPayments?.(clientKey)
+      if (!tossPayments) throw new Error('결제창을 불러오지 못했어요.')
+
+      const returnUrl = `${window.location.origin}/mypage/billing`
+      await tossPayments.requestPayment('카드', {
+        amount: checkoutData.amountKrw,
+        orderId: checkoutData.orderNo,
+        orderName: checkoutData.orderName,
+        customerEmail,
+        successUrl: returnUrl,
+        failUrl: returnUrl,
+      })
+      // requestPayment가 성공하면 브라우저가 successUrl로 즉시
+      // 이동하므로(토스 결제창 자체 동작) 이 아래로는 보통 내려오지
+      // 않는다 — 사용자가 결제창에서 직접 닫은 경우에만 여기로 돌아와
+      // loading을 되돌린다.
+      setLoading(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '결제를 시작하지 못했어요.')
+      setLoading(false)
+    }
+  }, [])
+
+  return { startCheckout, loading, error }
+}

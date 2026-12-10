@@ -1,10 +1,29 @@
-import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, Check, CreditCard, Receipt, Sparkles, Mail, Store } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useComingSoonNotice } from '../lib/comingSoon'
 import ComingSoonToast from '../components/ComingSoonToast'
-import { BILLING_PLANS, AI_PASS_PRODUCTS, type StoreProduct } from '../data/billingPlans'
+import { BILLING_PLANS, AI_PASS_PRODUCTS, type StoreProduct, type PlanId } from '../data/billingPlans'
+import { useTossCheckout, isTossCheckoutAvailable } from '../lib/useTossCheckout'
+
+interface OrderSummary {
+  orderNo: string
+  productType: 'subscription' | 'ai_pass'
+  productId: string | null
+  planId: PlanId | null
+  amountKrw: number
+  status: 'pending' | 'paid' | 'failed' | 'refunded' | 'canceled'
+  createdAt: string
+}
+
+const ORDER_STATUS_LABEL: Record<OrderSummary['status'], string> = {
+  pending: '처리 중',
+  paid: '결제 완료',
+  failed: '결제 실패',
+  refunded: '환불 완료',
+  canceled: '취소됨',
+}
 
 // 지시서(누리AI 결제시스템 1단계 — 마이페이지 결제관리 UI 구축): 이
 // 화면 전체가 "UI 구조만" 구현하는 1단계 범위다 — 실제 PG 연동·카드
@@ -55,10 +74,90 @@ function ProductCard({
 }
 
 export default function BillingPage() {
-  const { user, dailyQuestionLimit, remainingQuestions, subscriptionPlan, currentPeriodEnd } = useAuth()
+  const { user, dailyQuestionLimit, remainingQuestions, subscriptionPlan, currentPeriodEnd, tossPaymentsEnabled } = useAuth()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { notice, showComingSoon } = useComingSoonNotice()
   const [receiptEmail, setReceiptEmail] = useState(user?.email ?? '')
+  const [orders, setOrders] = useState<OrderSummary[]>([])
+  const [confirmMessage, setConfirmMessage] = useState<string | null>(null)
+  const { startCheckout, loading: checkoutLoading } = useTossCheckout()
+
+  // 지시서(3번 "테스트 결제 환경 ... 구조를 구현" / 9~10번 "실제 PG
+  // 결제·자동결제는 절대 활성화하지 않음"): 서버(TOSS_SECRET_KEY)와
+  // 프런트(VITE_TOSS_CLIENT_KEY) 설정이 둘 다 있어야만 실제 결제창을
+  // 띄운다 — 하나라도 없으면 기존(PR #185/#186)과 똑같이 "준비 중"
+  // 토스트만 보여준다. 키를 임의로 만들지 않았으므로 이 환경에서는
+  // 항상 false다.
+  const canCheckout = tossPaymentsEnabled && isTossCheckoutAvailable()
+
+  const fetchOrders = async () => {
+    if (!user) return
+    try {
+      const res = await fetch('/api/billing/orders')
+      if (!res.ok) return
+      const data = (await res.json()) as { orders?: OrderSummary[] }
+      setOrders(data.orders ?? [])
+    } catch {
+      // 결제내역을 못 불러와도 화면 나머지는 그대로 쓸 수 있어야 한다 —
+      // 조용히 빈 목록으로 둔다.
+    }
+  }
+
+  useEffect(() => {
+    fetchOrders()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user])
+
+  // 지시서(5번 "결제 승인 결과를 서버에서 검증"): 토스 결제창이 성공·
+  // 실패 시 이 페이지로 되돌아오며 쿼리 파라미터를 붙여준다. 성공
+  // 파라미터(paymentKey/orderId/amount)가 있으면 그 값을 그대로
+  // /api/billing/confirm에 넘겨 서버가 다시 한번 토스에 확인하게
+  // 한다 — 여기서는 URL 값을 그대로 "성공"으로 믿지 않는다.
+  const confirmedRef = useRef(false)
+  useEffect(() => {
+    const paymentKey = searchParams.get('paymentKey')
+    const orderId = searchParams.get('orderId')
+    const amount = searchParams.get('amount')
+    const failCode = searchParams.get('code')
+    if (confirmedRef.current) return
+    confirmedRef.current = true
+
+    if (paymentKey && orderId && amount) {
+      fetch('/api/billing/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderNo: orderId, paymentKey, amount: Number(amount) }),
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string }
+          setConfirmMessage(res.ok ? '결제가 완료됐어요.' : data.error || '결제 확인에 실패했어요.')
+          fetchOrders()
+        })
+        .catch(() => setConfirmMessage('결제 확인 중 오류가 발생했어요.'))
+        .finally(() => {
+          searchParams.delete('paymentKey')
+          searchParams.delete('orderId')
+          searchParams.delete('amount')
+          setSearchParams(searchParams, { replace: true })
+        })
+    } else if (failCode) {
+      setConfirmMessage('결제가 취소되었거나 실패했어요.')
+      searchParams.delete('code')
+      searchParams.delete('message')
+      searchParams.delete('orderId')
+      setSearchParams(searchParams, { replace: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const handleCheckout = async (productType: 'subscription' | 'ai_pass', productId: string) => {
+    if (!canCheckout) {
+      showComingSoon()
+      return
+    }
+    await startCheckout({ productType, productId }, user?.email)
+  }
 
   // 지시서("무료 AI 이용 10회 정책을 기준으로 구성하되 기존 정책과
   // 충돌 여부 확인"): 실제 정책(api/_lib/dailyLimit.ts 기준)을 그대로
@@ -91,6 +190,12 @@ export default function BillingPage() {
         </button>
         <h1 className="text-xl font-bold text-slate-900 dark:text-white">결제관리</h1>
       </div>
+
+      {confirmMessage && (
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-3 text-sm font-medium text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+          {confirmMessage}
+        </div>
+      )}
 
       {/* 현재 구독 요금제 + 다음 결제 예정일 + 남은 AI 이용량 */}
       <div className="flex flex-col gap-4 rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-600 via-indigo-500 to-purple-600 p-5 text-white shadow-lg shadow-indigo-500/20">
@@ -151,8 +256,8 @@ export default function BillingPage() {
               </ul>
               <button
                 type="button"
-                onClick={showComingSoon}
-                disabled={plan.id === currentPlan.id}
+                onClick={() => handleCheckout('subscription', plan.id)}
+                disabled={plan.id === currentPlan.id || plan.id === 'free' || checkoutLoading}
                 className={`mt-1 rounded-xl py-2 text-xs font-semibold transition disabled:cursor-default disabled:opacity-60 ${
                   plan.id === currentPlan.id
                     ? 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
@@ -174,7 +279,7 @@ export default function BillingPage() {
         <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">AI 추가 이용권 구매</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {AI_PASS_PRODUCTS.map((p) => (
-            <ProductCard key={p.id} product={p} icon={<Sparkles size={18} />} onBuy={showComingSoon} />
+            <ProductCard key={p.id} product={p} icon={<Sparkles size={18} />} onBuy={() => handleCheckout('ai_pass', p.id)} />
           ))}
         </div>
       </div>
@@ -217,9 +322,31 @@ export default function BillingPage() {
           <Receipt size={16} />
           결제내역 및 영수증
         </h2>
-        <p className="text-sm text-slate-400 dark:text-slate-500">아직 결제 내역이 없어요.</p>
+        {orders.length === 0 ? (
+          <p className="text-sm text-slate-400 dark:text-slate-500">아직 결제 내역이 없어요.</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {orders.map((o) => (
+              <li
+                key={o.orderNo}
+                className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-sm dark:border-slate-800"
+              >
+                <div>
+                  <p className="font-medium text-slate-800 dark:text-slate-100">
+                    {o.productType === 'subscription' ? `${(o.planId ?? '').toUpperCase()} 요금제` : o.productId}
+                  </p>
+                  <p className="text-xs text-slate-400 dark:text-slate-500">{new Date(o.createdAt).toLocaleDateString('ko-KR')}</p>
+                </div>
+                <div className="text-right">
+                  <p className="font-semibold text-slate-800 dark:text-slate-100">{o.amountKrw.toLocaleString('ko-KR')}원</p>
+                  <p className="text-xs text-slate-400 dark:text-slate-500">{ORDER_STATUS_LABEL[o.status]}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
         <p className="text-[11px] text-slate-400 dark:text-slate-500">
-          결제 취소 및 환불 신청은 결제내역이 생긴 뒤부터 각 내역에서 할 수 있도록 준비 중이에요.
+          결제 취소 및 환불 신청은 준비 중이에요. 영수증은 현재 테스트 결제 환경이라 제공되지 않아요.
         </p>
       </div>
 
