@@ -30,20 +30,80 @@ export class TossPaymentsError extends Error {
 
 interface TossConfig {
   secretKey: string
+  // 지시서(결제시스템 추가 오류 수정 6번 "테스트 주문과 실제 승인된
+  // 결제를 명확하게 구분"): 토스 공식 문서상 테스트 키는 항상
+  // `test_sk_`로 시작하고 실제(라이브) 키는 `live_sk_`로 시작한다 —
+  // 이 프로젝트가 별도로 정의한 값이 아니라 토스가 발급하는 키 자체의
+  // 규칙이므로 지어낸 판별 로직이 아니다.
+  isTestMode: boolean
+}
+
+// 지시서(PR #189 추가 점검 — "토스 API 키와 SDK v1 호환성"): 토스
+// 공식 문서 기준으로 키는 두 계열로 나뉜다 —
+//   - 개별 연동(결제창) 키: (test|live)_sk_*(시크릿) / (test|live)_ck_*
+//     (클라이언트) — 이 프로젝트가 쓰는 결제창 SDK v1
+//     (js.tosspayments.com/v1/payment, TossPayments(clientKey).
+//     requestPayment)과 짝을 이루는 키 계열이다.
+//   - 결제위젯(주문서형) 키: (test|live)_gsk_*(시크릿) /
+//     (test|live)_gck_*(클라이언트) — SDK v2(결제위젯) 전용이며, v1
+//     결제창 SDK와는 호환되지 않는다(V1/V2 스크립트를 같은 페이지에
+//     같이 쓰는 것도 지원되지 않는다).
+// 키 문자열 자체는 절대 로그에 남기지 않고, 접두어만으로 계열을
+// 구분한다.
+type TossKeyClass = 'individual' | 'widget' | 'unknown'
+
+function classifyTossKey(key: string): TossKeyClass {
+  if (/^(test|live)_g(sk|ck)_/.test(key)) return 'widget'
+  if (/^(test|live)_(sk|ck)_/.test(key)) return 'individual'
+  return 'unknown'
 }
 
 // 지시서("테스트 키가 준비되지 않았다면 임의의 키를 만들지 말고 필요한
 // 설정 항목만 보고하세요"): TOSS_SECRET_KEY가 없으면 null을 돌려줄
 // 뿐, 어떤 기본값도 지어내지 않는다 — 호출부는 기존 네이버/카카오/
 // 구글 OAuth와 같은 패턴으로 "설정 안 됨 → 기능 비활성화"로 처리한다.
+// 지시서(추가 점검 1~3·5번): TOSS_SECRET_KEY가 있어도 개별 연동 계열이
+// 아니면(= 결제위젯/주문서형 키를 잘못 등록한 경우) 이 v1 코드와
+// 호환되지 않으므로 같은 "설정 안 됨" 경로로 안전하게 비활성화한다.
+// VITE_TOSS_CLIENT_KEY는 프런트 빌드용 변수지만 Vercel이 서버리스
+// 함수에도 그대로 주입하므로, 여기서도 (값을 쓰지 않고) 접두어만 읽어
+// 같은 상점의 같은 계열·같은 모드(테스트/라이브) 쌍인지 대조할 수
+// 있다 — 실제로 같은 상점인지는 토스 서버만 확인할 수 있지만, 계열·
+// 모드가 다르면 토스에 물어보기도 전에 확실히 틀린 조합이다.
 export function getTossConfig(): TossConfig | null {
   const secretKey = process.env.TOSS_SECRET_KEY
   if (!secretKey) return null
-  return { secretKey }
+
+  if (classifyTossKey(secretKey) !== 'individual') {
+    console.error(
+      '[tossPayments] TOSS_SECRET_KEY가 개별 연동(결제창) 키 형식이 아니에요 — 결제위젯(주문서형) 키는 이 코드가 쓰는 결제창 SDK v1과 호환되지 않아 결제 기능을 비활성화합니다.',
+    )
+    return null
+  }
+
+  const clientKey = process.env.VITE_TOSS_CLIENT_KEY
+  if (clientKey) {
+    const sameMode = clientKey.startsWith('test_') === secretKey.startsWith('test_')
+    if (classifyTossKey(clientKey) !== 'individual' || !sameMode) {
+      console.error(
+        '[tossPayments] VITE_TOSS_CLIENT_KEY와 TOSS_SECRET_KEY의 키 계열(개별 연동/결제위젯) 또는 테스트·라이브 모드가 일치하지 않아요 — 결제 기능을 비활성화합니다.',
+      )
+      return null
+    }
+  }
+
+  return { secretKey, isTestMode: secretKey.startsWith('test_') }
 }
 
 export function isTossPaymentsConfigured(): boolean {
   return getTossConfig() !== null
+}
+
+// 결제 버튼을 보여주기 전에 "지금 이게 테스트 결제인지"를 화면에
+// 알려주기 위한 값 — 키가 아예 없으면(결제 기능 자체가 꺼짐) 테스트
+// 여부를 판단할 수 없으므로 true(더 안전한 기본값)로 둔다.
+export function isTossTestMode(): boolean {
+  return getTossConfig()?.isTestMode ?? true
 }
 
 interface TossConfirmResponse {

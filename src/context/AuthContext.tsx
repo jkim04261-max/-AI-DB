@@ -69,6 +69,10 @@ interface AuthContextValue {
   subscriptionPlan: 'free' | 'standard' | 'pro' | 'ultra'
   currentPeriodEnd: string | null
   tossPaymentsEnabled: boolean
+  // 지시서(결제시스템 추가 오류 수정 6번 "테스트 주문과 실제 승인된
+  // 결제를 명확하게 구분"): 서버가 TOSS_SECRET_KEY의 접두사로 판단해
+  // 내려주는 값 그대로 — 키가 아예 없으면 더 안전한 쪽인 true.
+  tossTestMode: boolean
 }
 
 async function parseJsonResponse(res: Response) {
@@ -95,6 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 없으면 서버가 항상 false를 내려준다 — 네이버/카카오/구글 로그인과
   // 같은 "설정 안 됨 → 기능 비활성화" 패턴.
   const [tossPaymentsEnabled, setTossPaymentsEnabled] = useState(false)
+  const [tossTestMode, setTossTestMode] = useState(true)
 
   type MeResponse = {
     user?: AuthUser | null
@@ -104,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     kakaoLoginEnabled?: boolean
     googleLoginEnabled?: boolean
     tossPaymentsEnabled?: boolean
+    tossTestMode?: boolean
     subscriptionPlan?: 'free' | 'standard' | 'pro' | 'ultra'
     currentPeriodEnd?: string | null
   }
@@ -115,6 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setKakaoLoginEnabled(data.kakaoLoginEnabled ?? false)
     setGoogleLoginEnabled(data.googleLoginEnabled ?? false)
     setTossPaymentsEnabled(data.tossPaymentsEnabled ?? false)
+    setTossTestMode(data.tossTestMode ?? true)
     setSubscriptionPlan(data.subscriptionPlan ?? 'free')
     setCurrentPeriodEnd(data.currentPeriodEnd ?? null)
   }, [])
@@ -320,6 +327,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         subscriptionPlan,
         currentPeriodEnd,
         tossPaymentsEnabled,
+        tossTestMode,
       }}
     >
       {children}
