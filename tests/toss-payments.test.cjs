@@ -60,6 +60,29 @@ async function run() {
     t.assert(checkoutRes.statusCode === 503, '환경변수가 없으면 결제 체크아웃 요청은 503으로 안전하게 막힌다')
   }
 
+  // --- 지시서(누리AI PR #189 — 토스 API 키와 SDK 호환성 점검): 지금
+  // SDK v1 결제창(개별 연동) 코드는 test_sk_/live_sk_ 키만 쓸 수
+  // 있다 — 결제위젯(주문서형) 전용 키인 test_gsk_/live_gsk_가 들어와도
+  // "설정됨"으로 오판해 나중에 승인 단계에서야 실패하지 않도록, 여기서
+  // 미리 걸러 안전하게 비활성화한다. ---
+  mock.reset()
+  mock.seedUser(2, { email: 'widgetkey@test.com' })
+  {
+    process.env.TOSS_SECRET_KEY = 'test_gsk_dummy_widget_key'
+    const res = mockRes()
+    await meHandler({ method: 'GET', headers: {} }, res)
+    t.assert(res.body.tossPaymentsEnabled === false, '결제위젯용(test_gsk_) 시크릿 키는 결제창 연동과 호환되지 않아 비활성화 상태로 취급된다')
+
+    const cookie = cookieHeaderFor(auth, 2, 0, 'widgetkey@test.com')
+    const checkoutRes = mockRes()
+    await meHandler(
+      { method: 'POST', query: { action: 'billing-checkout' }, body: { productType: 'subscription', productId: 'pro' }, headers: { cookie } },
+      checkoutRes,
+    )
+    t.assert(checkoutRes.statusCode === 503, '결제위젯용 키가 들어있으면 체크아웃도 503으로 막혀, 승인 단계까지 가서야 실패하지 않는다')
+    delete process.env.TOSS_SECRET_KEY
+  }
+
   setTossEnv()
 
   // --- 로그인하지 않은 상태로는 체크아웃을 시작할 수 없다 ---

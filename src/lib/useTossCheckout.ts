@@ -34,13 +34,31 @@ export interface CheckoutProduct {
   productId: string
 }
 
-// 지시서("테스트 키가 준비되지 않았다면 임의의 키를 만들지 말고 필요한
-// 설정 항목만 보고하세요"): VITE_TOSS_CLIENT_KEY(공개 가능한 클라이언트
-// 키 — 토스 공식 문서상 프런트에 노출해도 되는 키)가 빌드 환경에 없으면
-// 절대 지어내지 않고 null — 호출부가 "결제 기능을 쓸 수 없음"으로
-// 처리한다.
+// 지시서(누리AI PR #189 — 토스 API 키와 SDK 호환성 점검): 이 파일의
+// loadTossSdk + TossPayments(clientKey).requestPayment('카드', {...})는
+// SDK v1의 "결제창"(일반결제, 개별 연동) 전용 호출이다 — 공식 문서
+// 기준 그 연동은 test_ck_*/live_ck_* 클라이언트 키 짝만 쓴다.
+// 결제위젯(주문서형) 전용 키인 test_gck_*/live_gck_*는 SDK 초기화
+// 방식 자체가 달라(v1 PaymentWidget() 또는 v2 widgets API) 이
+// requestPayment 호출로는 쓸 수 없다 — v1/v2 SDK를 섞어 쓰는 것도
+// 토스 쪽에서 막혀 있다. 서버(api/_lib/tossPayments.ts)도 같은
+// 기준으로 시크릿 키 접두어를 검사하므로, 두 쪽 다 "결제창" 키 짝이
+// 아니면 안전하게 비활성화된다(지시서 5번 "프런트·서버 키가 동일한
+// 상점의 한 쌍인지 검증"의 코드 쪽 절반 — 나머지 절반인 "같은
+// 상점인지"는 실제 테스트 결제를 한 번 해봐야 확인되므로, 두 키가
+// 다른 상점에서 발급됐다면 이 검사를 통과하더라도 결제 승인
+// 단계에서 실패로 드러난다).
 export function getTossClientKey(): string | null {
-  return import.meta.env.VITE_TOSS_CLIENT_KEY || null
+  const key = import.meta.env.VITE_TOSS_CLIENT_KEY
+  if (!key) return null
+  if (!key.startsWith('test_ck_') && !key.startsWith('live_ck_')) {
+    console.error(
+      '[useTossCheckout] VITE_TOSS_CLIENT_KEY가 결제창(개별 연동) 키(test_ck_/live_ck_)가 아니에요 — ' +
+        '결제위젯(test_gck_/live_gck_) 키는 지금 연동 방식과 호환되지 않아 결제 기능을 비활성화합니다.',
+    )
+    return null
+  }
+  return key
 }
 
 export function isTossCheckoutAvailable(): boolean {
