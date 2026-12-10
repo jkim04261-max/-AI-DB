@@ -55,7 +55,7 @@ function ProductCard({
 }
 
 export default function BillingPage() {
-  const { user, dailyQuestionLimit, remainingQuestions } = useAuth()
+  const { user, dailyQuestionLimit, remainingQuestions, subscriptionPlan, currentPeriodEnd } = useAuth()
   const navigate = useNavigate()
   const { notice, showComingSoon } = useComingSoonNotice()
   const [receiptEmail, setReceiptEmail] = useState(user?.email ?? '')
@@ -65,7 +65,13 @@ export default function BillingPage() {
   // 읽어온다 — 기능 플래그가 꺼져 있으면(dailyQuestionLimit이 null)
   // "제한 없음"으로, 켜져 있으면 실제 한도/잔여값을 그대로 보여줘서
   // 이 화면이 실제 정책과 다른 숫자를 지어내지 않게 한다.
-  const currentPlan = BILLING_PLANS[0] // 결제 기능이 없으므로 모든 사용자는 항상 FREE
+  //
+  // 지시서(누리AI PR #187 — 결제정보 DB 및 회원별 구독관리 1단계):
+  // AuthContext.subscriptionPlan은 /api/auth/me → getUserPlan(DB)이
+  // 내려주는 실제 값이다 — 아직 실결제가 없는 모든 회원은 서버가
+  // 항상 'free'를 내려주므로, 결과적으로 이 화면도 지금은 항상
+  // FREE로 보인다(가짜 유료 상태를 지어내지 않는다).
+  const currentPlan = BILLING_PLANS.find((p) => p.id === subscriptionPlan) ?? BILLING_PLANS[0]
 
   const handleReceiptEmailSave = (e: FormEvent) => {
     e.preventDefault()
@@ -100,7 +106,9 @@ export default function BillingPage() {
         <div className="grid grid-cols-2 gap-3 text-sm">
           <div className="rounded-xl bg-white/10 p-3">
             <p className="text-xs text-indigo-100">다음 결제 예정일</p>
-            <p className="mt-1 font-semibold">해당 없음</p>
+            <p className="mt-1 font-semibold">
+              {currentPeriodEnd ? new Date(currentPeriodEnd).toLocaleDateString('ko-KR') : '해당 없음'}
+            </p>
           </div>
           <div className="rounded-xl bg-white/10 p-3">
             <p className="text-xs text-indigo-100">남은 AI 이용량</p>

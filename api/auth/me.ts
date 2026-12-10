@@ -5,6 +5,7 @@ import { DAILY_QUESTION_LIMIT, getRemainingQuestions, isDailyLimitEnabled } from
 import { isNaverLoginConfigured } from '../_lib/naverOAuth'
 import { isKakaoLoginConfigured } from '../_lib/kakaoOAuth'
 import { isGoogleLoginConfigured } from '../_lib/googleOAuth'
+import { getUserPlan } from '../_lib/billing'
 
 // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장):
 // getSessionUser가 돌려주는 세션 페이로드에는 email_verified가 없다
@@ -45,6 +46,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const kakaoLinked = identityResult.rows.some((r) => r.provider === 'kakao')
   const googleLinked = identityResult.rows.some((r) => r.provider === 'google')
 
+  // 지시서(누리AI PR #187 — 결제정보 DB 및 회원별 구독관리 1단계 5번
+  // "모든 DB 조회·변경은 서버 인증 및 회원별 권한 검사를 적용"):
+  // session.sub(= getSessionUser로 이미 검증된 "지금 로그인한 본인"의
+  // id)만 넘긴다 — 다른 회원의 구독 상태를 조회할 수 있는 경로가
+  // 아예 없다.
+  const plan = await getUserPlan(session.sub)
+
   // Both fields are omitted entirely when the feature flag is off, so a
   // client that doesn't know about them sees exactly the old response
   // shape — and no DB call for usage happens in that case either.
@@ -54,6 +62,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       naverLoginEnabled,
       kakaoLoginEnabled,
       googleLoginEnabled,
+      subscriptionPlan: plan.planId,
+      subscriptionStatus: plan.status,
+      currentPeriodEnd: plan.currentPeriodEnd,
     })
     return
   }
@@ -66,5 +77,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     naverLoginEnabled,
     kakaoLoginEnabled,
     googleLoginEnabled,
+    subscriptionPlan: plan.planId,
+    subscriptionStatus: plan.status,
+    currentPeriodEnd: plan.currentPeriodEnd,
   })
 }

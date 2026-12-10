@@ -28,6 +28,9 @@ const state = {
   nextKakaoLinkTokenId: 1,
   googleLinkTokens: [], // { id, token_hash, provider_user_id, email, expires_at, used_at, created_at }
   nextGoogleLinkTokenId: 1,
+  userSubscriptions: new Map(), // user_id -> { user_id, plan_id, status, started_at, current_period_end, canceled_at, created_at, updated_at }
+  billingOrders: [], // { id, user_id, order_no, pg_payment_id, pg_provider, plan_id, amount_krw, kind, status, created_at, updated_at }
+  nextBillingOrderId: 1,
   nextNaverLinkTokenId: 1,
   characters: [], // { id, user_id, companion_type, stage, custom_profession_label, focus_percent }
   knowledgeEntries: [], // { id, user_id, character_id, profession, custom_profession_label, title, original_content, final_content, verification_status, verification_explanation, client_request_id, source, mission_type, age_tier_at_save, knowledge_category }
@@ -60,6 +63,19 @@ function seedUser(id, { email = `u${id}@test.com`, tokenVersion = 0, passwordHas
   state.usersByEmail.set(email, id)
   if (id >= state.nextUserId) state.nextUserId = id + 1
 }
+function seedSubscription(userId, { planId, status = 'active', currentPeriodEnd = null } = {}) {
+  const now = new Date().toISOString()
+  state.userSubscriptions.set(userId, {
+    user_id: userId,
+    plan_id: planId,
+    status,
+    started_at: now,
+    current_period_end: currentPeriodEnd,
+    canceled_at: null,
+    created_at: now,
+    updated_at: now,
+  })
+}
 function seedConversation(id, userId, title = 'test') {
   state.conversations.set(id, { id, user_id: userId, title })
   if (id >= state.nextConversationId) state.nextConversationId = id + 1
@@ -86,6 +102,9 @@ function reset() {
   state.nextKakaoLinkTokenId = 1
   state.googleLinkTokens = []
   state.nextGoogleLinkTokenId = 1
+  state.userSubscriptions.clear()
+  state.billingOrders = []
+  state.nextBillingOrderId = 1
   state.nextNaverLinkTokenId = 1
   state.characters = []
   state.knowledgeEntries = []
@@ -1586,6 +1605,16 @@ function sql(strings, ...values) {
     return Promise.resolve({ rows: [] })
   }
 
+  // --- api/_lib/billing.ts: getUserPlan — 행이 없으면 FREE로 해석되므로
+  // (호출부에서 처리) 여기서는 있는 그대로의 행만 돌려준다. ---
+  if (has(text, 'SELECT plan_id, status, current_period_end FROM user_subscriptions')) {
+    const [userId] = values
+    const row = state.userSubscriptions.get(userId)
+    return Promise.resolve({
+      rows: row ? [{ plan_id: row.plan_id, status: row.status, current_period_end: row.current_period_end }] : [],
+    })
+  }
+
   throw new Error(`mock-postgres: unhandled statement: ${text}`)
 }
 
@@ -1603,4 +1632,4 @@ sql.connect = async function connect() {
   }
 }
 
-module.exports = { sql, seedUser, seedConversation, setFakeDate, reset, state }
+module.exports = { sql, seedUser, seedConversation, seedSubscription, setFakeDate, reset, state }

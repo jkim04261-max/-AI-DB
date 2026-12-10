@@ -923,6 +923,74 @@ export function ensureGrowthTables() {
   return growthTablesReady
 }
 
+let billingTablesReady: Promise<unknown> | null = null
+
+// 지시서(누리AI PR #187 — 결제정보 DB 및 회원별 구독관리 1단계): 회원별
+// 요금제·구독 상태·가입/갱신/만료일을 저장할 최소 구조. 지시서 4번
+// "실제 결제 성공 전에는 모든 회원을 FREE로 취급하고, 임의로 유료회원
+// 상태를 생성하지 마세요"에 따라 — 이 테이블은 "결제가 실제로 성공한
+// 회원"에게만 행을 만든다. 아직 실결제가 없는 이번 PR에서는 어떤
+// 코드도 이 테이블에 INSERT하지 않으므로 항상 비어 있고, getUserPlan
+// (api/_lib/billing.ts)이 "행이 없으면 FREE"로 해석한다 — 모든
+// 회원에게 미리 FREE 행을 깔아두지 않는다(불필요한 쓰기도, "가짜로
+// 만들어진 유료 회원"이 생길 여지도 없다).
+//
+// plan_id는 프런트(src/data/billingPlans.ts)의 PlanId와 같은 4종으로
+// 맞춘다 — api/_lib는 src를 import할 수 없어(별도 번들) 문자열
+// CHECK로만 동기화하며, 플랜을 추가/제거할 때는 두 곳을 함께 고친다.
+export function ensureBillingTables() {
+  if (!billingTablesReady) {
+    billingTablesReady = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS user_subscriptions (
+          user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          plan_id TEXT NOT NULL CHECK (plan_id IN ('standard', 'pro', 'ultra')),
+          status TEXT NOT NULL CHECK (status IN ('active', 'canceled', 'expired')) DEFAULT 'active',
+          started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          current_period_end TIMESTAMPTZ,
+          canceled_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `
+
+      // 지시서 6번 "향후 PG 웹훅과 정기결제 처리를 위한 주문번호·
+      // 결제번호·중복처리 방지 구조를 설계": 실제 PG 연동은 이번 PR의
+      // 범위가 아니라(지시서 "실제 PG 결제와 자동결제를 활성화하지
+      // 마세요") 이 테이블에 쓰는 코드는 아직 없다 — 나중에 웹훅
+      // 핸들러가 생기면 order_no(우리가 발급하는 주문번호, 재시도해도
+      // 같은 값)와 pg_payment_id(PG사가 돌려주는 결제번호)를 각각
+      // UNIQUE로 걸어 "같은 웹훅이 두 번 와도 한 번만 처리"를
+      // 보장하는 자리다. 지시서 7번 "실제 카드번호·CVC 등 민감한
+      // 결제정보는 저장하지 마세요"에 따라 금액·상태·식별자만 담고
+      // 카드 정보를 담는 컬럼은 아예 만들지 않았다.
+      await sql`
+        CREATE TABLE IF NOT EXISTS billing_orders (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          order_no TEXT NOT NULL UNIQUE,
+          pg_payment_id TEXT UNIQUE,
+          pg_provider TEXT,
+          plan_id TEXT NOT NULL CHECK (plan_id IN ('standard', 'pro', 'ultra')),
+          amount_krw INTEGER NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('subscribe', 'renew', 'refund')) DEFAULT 'subscribe',
+          status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'failed', 'refunded', 'canceled')) DEFAULT 'pending',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS billing_orders_user_id_created_at_idx
+          ON billing_orders (user_id, created_at DESC)
+      `
+    })().catch((err) => {
+      billingTablesReady = null
+      throw err
+    })
+  }
+  return billingTablesReady
+}
+
 export { sql }
 
 export interface UserRow {
@@ -1118,4 +1186,31 @@ export interface CharacterExamAttemptRow {
   passed: boolean
   exp_awarded: number
   created_at: string
+}
+
+export type PaidPlanId = 'standard' | 'pro' | 'ultra'
+
+export interface UserSubscriptionRow {
+  user_id: number
+  plan_id: PaidPlanId
+  status: 'active' | 'canceled' | 'expired'
+  started_at: string
+  current_period_end: string | null
+  canceled_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface BillingOrderRow {
+  id: number
+  user_id: number
+  order_no: string
+  pg_payment_id: string | null
+  pg_provider: string | null
+  plan_id: PaidPlanId
+  amount_krw: number
+  kind: 'subscribe' | 'renew' | 'refund'
+  status: 'pending' | 'paid' | 'failed' | 'refunded' | 'canceled'
+  created_at: string
+  updated_at: string
 }

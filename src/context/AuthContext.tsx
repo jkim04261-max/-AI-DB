@@ -63,6 +63,11 @@ interface AuthContextValue {
   linkGoogleAccount: (password: string) => Promise<void>
   cancelGoogleLink: () => Promise<void>
   unlinkGoogleAccount: () => Promise<void>
+  // 지시서(누리AI PR #187 — 결제정보 DB 및 회원별 구독관리 1단계):
+  // /api/auth/me가 내려주는 값 그대로 — 실제 결제가 없는 회원은
+  // 서버가 항상 'free'를 내려준다(api/_lib/billing.ts의 getUserPlan).
+  subscriptionPlan: 'free' | 'standard' | 'pro' | 'ultra'
+  currentPeriodEnd: string | null
 }
 
 async function parseJsonResponse(res: Response) {
@@ -83,6 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [naverLoginEnabled, setNaverLoginEnabled] = useState(false)
   const [kakaoLoginEnabled, setKakaoLoginEnabled] = useState(false)
   const [googleLoginEnabled, setGoogleLoginEnabled] = useState(false)
+  const [subscriptionPlan, setSubscriptionPlan] = useState<'free' | 'standard' | 'pro' | 'ultra'>('free')
+  const [currentPeriodEnd, setCurrentPeriodEnd] = useState<string | null>(null)
 
   type MeResponse = {
     user?: AuthUser | null
@@ -91,6 +98,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     naverLoginEnabled?: boolean
     kakaoLoginEnabled?: boolean
     googleLoginEnabled?: boolean
+    subscriptionPlan?: 'free' | 'standard' | 'pro' | 'ultra'
+    currentPeriodEnd?: string | null
   }
   const applyMeResponse = useCallback((data: MeResponse) => {
     setUser(data.user ?? null)
@@ -99,6 +108,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setNaverLoginEnabled(data.naverLoginEnabled ?? false)
     setKakaoLoginEnabled(data.kakaoLoginEnabled ?? false)
     setGoogleLoginEnabled(data.googleLoginEnabled ?? false)
+    setSubscriptionPlan(data.subscriptionPlan ?? 'free')
+    setCurrentPeriodEnd(data.currentPeriodEnd ?? null)
   }, [])
 
   useEffect(() => {
@@ -299,6 +310,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         linkGoogleAccount,
         cancelGoogleLink,
         unlinkGoogleAccount,
+        subscriptionPlan,
+        currentPeriodEnd,
       }}
     >
       {children}
