@@ -5,8 +5,16 @@ import { DAILY_QUESTION_LIMIT, getRemainingQuestions, isDailyLimitEnabled } from
 import { isNaverLoginConfigured } from '../_lib/naverOAuth'
 import { isKakaoLoginConfigured } from '../_lib/kakaoOAuth'
 import { isGoogleLoginConfigured } from '../_lib/googleOAuth'
-import { getUserPlan, createPendingOrder, confirmOrderPayment, listUserOrders, InvalidProductError, type BillingProductType } from '../_lib/billing'
-import { isTossPaymentsConfigured } from '../_lib/tossPayments'
+import {
+  getUserPlan,
+  createPendingOrder,
+  confirmOrderPayment,
+  listUserOrders,
+  markOrderCanceled,
+  InvalidProductError,
+  type BillingProductType,
+} from '../_lib/billing'
+import { isTossPaymentsConfigured, isTossTestMode } from '../_lib/tossPayments'
 import { tooManyRecentHits, recordHit, clientIp } from '../_lib/rateLimit'
 
 // 지시서(누리AI PR #188 — PG 테스트 결제 연동): api/auth/login.ts의
@@ -89,6 +97,41 @@ async function handleBillingConfirm(req: VercelRequest, res: VercelResponse) {
   }
 }
 
+// 지시서(결제시스템 추가 오류 수정 3번 "PG 결제창 실행 실패 시 주문
+// 상태를 적절하게 변경"): 프런트가 토스 결제창을 끝내 띄우지 못했을
+// 때(SDK 로드 실패 등) 호출한다 — billing-confirm과 똑같이 본인 소유
+// + pending 상태인 주문만 닫을 수 있다.
+async function handleBillingCancel(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' })
+    return
+  }
+  const session = await getSessionUser(req)
+  if (!session) {
+    res.status(401).json({ error: '로그인이 필요해요.' })
+    return
+  }
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`billing-cancel:${ip}`, 20, 10 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해주세요.' })
+    return
+  }
+  await recordHit(`billing-cancel:${ip}`)
+
+  const { orderNo } = (req.body ?? {}) as { orderNo?: unknown }
+  if (typeof orderNo !== 'string') {
+    res.status(400).json({ error: '잘못된 요청이에요.' })
+    return
+  }
+  try {
+    const canceled = await markOrderCanceled(session.sub, orderNo)
+    res.status(200).json({ ok: canceled })
+  } catch (err) {
+    console.error('[api/auth/me:billing-cancel] unexpected error', err)
+    res.status(500).json({ error: '주문을 정리하는 중 오류가 발생했어요.' })
+  }
+}
+
 async function handleBillingOrders(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'GET') {
     res.status(405).json({ error: 'Method not allowed' })
@@ -109,6 +152,7 @@ async function handleBillingOrders(req: VercelRequest, res: VercelResponse) {
         planId: o.plan_id,
         amountKrw: o.amount_krw,
         status: o.status,
+        isTestMode: o.is_test_mode,
         createdAt: o.created_at,
       })),
     })
@@ -128,6 +172,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const action = typeof req.query?.action === 'string' ? req.query.action : undefined
   if (action === 'billing-checkout') return handleBillingCheckout(req, res)
   if (action === 'billing-confirm') return handleBillingConfirm(req, res)
+  if (action === 'billing-cancel') return handleBillingCancel(req, res)
   if (action === 'billing-orders') return handleBillingOrders(req, res)
 
   const session = await getSessionUser(req)
@@ -140,9 +185,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const kakaoLoginEnabled = isKakaoLoginConfigured()
   const googleLoginEnabled = isGoogleLoginConfigured()
   const tossPaymentsEnabled = isTossPaymentsConfigured()
+  // 지시서(결제시스템 추가 오류 수정 6번 "테스트 주문과 실제 승인된
+  // 결제를 명확하게 구분"): 결제 버튼을 보여주기 전에도(로그인 전
+  // 화면은 없지만, 혹시 몰라) 같은 패턴으로 항상 내려준다.
+  const tossTestMode = isTossTestMode()
 
   if (!session) {
-    res.status(200).json({ user: null, naverLoginEnabled, kakaoLoginEnabled, googleLoginEnabled, tossPaymentsEnabled })
+    res
+      .status(200)
+      .json({ user: null, naverLoginEnabled, kakaoLoginEnabled, googleLoginEnabled, tossPaymentsEnabled, tossTestMode })
     return
   }
 
@@ -180,6 +231,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       kakaoLoginEnabled,
       googleLoginEnabled,
       tossPaymentsEnabled,
+      tossTestMode,
       subscriptionPlan: plan.planId,
       subscriptionStatus: plan.status,
       currentPeriodEnd: plan.currentPeriodEnd,
@@ -196,6 +248,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     kakaoLoginEnabled,
     googleLoginEnabled,
     tossPaymentsEnabled,
+    tossTestMode,
     subscriptionPlan: plan.planId,
     subscriptionStatus: plan.status,
     currentPeriodEnd: plan.currentPeriodEnd,

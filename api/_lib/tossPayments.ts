@@ -30,6 +30,12 @@ export class TossPaymentsError extends Error {
 
 interface TossConfig {
   secretKey: string
+  // 지시서(결제시스템 추가 오류 수정 6번 "테스트 주문과 실제 승인된
+  // 결제를 명확하게 구분"): 토스 공식 문서상 테스트 키는 항상
+  // `test_sk_`로 시작하고 실제(라이브) 키는 `live_sk_`로 시작한다 —
+  // 이 프로젝트가 별도로 정의한 값이 아니라 토스가 발급하는 키 자체의
+  // 규칙이므로 지어낸 판별 로직이 아니다.
+  isTestMode: boolean
 }
 
 // 지시서("테스트 키가 준비되지 않았다면 임의의 키를 만들지 말고 필요한
@@ -39,11 +45,18 @@ interface TossConfig {
 export function getTossConfig(): TossConfig | null {
   const secretKey = process.env.TOSS_SECRET_KEY
   if (!secretKey) return null
-  return { secretKey }
+  return { secretKey, isTestMode: secretKey.startsWith('test_') }
 }
 
 export function isTossPaymentsConfigured(): boolean {
   return getTossConfig() !== null
+}
+
+// 결제 버튼을 보여주기 전에 "지금 이게 테스트 결제인지"를 화면에
+// 알려주기 위한 값 — 키가 아예 없으면(결제 기능 자체가 꺼짐) 테스트
+// 여부를 판단할 수 없으므로 true(더 안전한 기본값)로 둔다.
+export function isTossTestMode(): boolean {
+  return getTossConfig()?.isTestMode ?? true
 }
 
 interface TossConfirmResponse {
