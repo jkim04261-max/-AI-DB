@@ -32,6 +32,28 @@ interface TossConfig {
   secretKey: string
 }
 
+// 지시서(누리AI PR #189 — 토스 API 키와 SDK 호환성 점검): 토스페이먼츠는
+// 연동 방식마다 키 "짝"이 완전히 다르고 서로 호환되지 않는다 — 공식
+// 문서(LLM Quick Reference, techchat 포럼 답변) 기준:
+//   - test_ck_*/test_sk_* (live_ck_*/live_sk_*) = "결제창"(일반결제,
+//     개별 연동) 키 — 이 파일의 confirmTossPayment와
+//     src/lib/useTossCheckout.ts가 쓰는 `TossPayments(clientKey)
+//     .requestPayment('카드', {...})`(SDK v1, js.tosspayments.com/v1/
+//     payment)가 정확히 이 키 짝을 위한 연동이다.
+//   - test_gck_*/test_gsk_* (live_gck_*/live_gsk_*) = "결제위젯"
+//     (주문서형) 키 — SDK 초기화 방식(PaymentWidget() 또는 v2
+//     TossPayments(clientKey).widgets(...))이 완전히 다르고, 지금
+//     코드의 requestPayment 호출로는 쓸 수 없다. V1/V2 SDK를 섞어
+//     쓰는 것도 토스 쪽에서 명시적으로 막혀 있다.
+// 따라서 TOSS_SECRET_KEY가 gsk 짝이면 지금 결제창 연동으로는 절대
+// 성공할 수 없다 — 조용히 실패(혼란스러운 PROVIDER_ERROR 등)하게
+// 두지 않고, 여기서 미리 걸러 "설정 안 됨"으로 안전하게 비활성화한다
+// (기존 네이버/카카오/구글과 같은 패턴). 키 문자열 자체는 로그에도
+// 전혀 남기지 않는다(지시서 6번) — 접두어 종류만 구분한다.
+function isIndividualIntegrationSecretKey(secretKey: string): boolean {
+  return secretKey.startsWith('test_sk_') || secretKey.startsWith('live_sk_')
+}
+
 // 지시서("테스트 키가 준비되지 않았다면 임의의 키를 만들지 말고 필요한
 // 설정 항목만 보고하세요"): TOSS_SECRET_KEY가 없으면 null을 돌려줄
 // 뿐, 어떤 기본값도 지어내지 않는다 — 호출부는 기존 네이버/카카오/
@@ -39,6 +61,16 @@ interface TossConfig {
 export function getTossConfig(): TossConfig | null {
   const secretKey = process.env.TOSS_SECRET_KEY
   if (!secretKey) return null
+  if (!isIndividualIntegrationSecretKey(secretKey)) {
+    // 키 값은 절대 로그에 남기지 않는다 — 접두어로만 "결제위젯용
+    // 키가 잘못 들어왔다"는 사실만 한 번 알린다.
+    console.error(
+      '[tossPayments] TOSS_SECRET_KEY가 결제창(개별 연동) 키(test_sk_/live_sk_)가 아니에요 — ' +
+        '결제위젯(test_gsk_/live_gsk_) 키는 지금 연동 방식과 호환되지 않아 결제 기능을 비활성화합니다. ' +
+        '토스 개발자센터에서 "결제창" 연동의 테스트 시크릿 키로 교체해주세요.',
+    )
+    return null
+  }
   return { secretKey }
 }
 
