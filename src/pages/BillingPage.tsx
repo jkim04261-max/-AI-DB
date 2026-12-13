@@ -14,6 +14,7 @@ interface OrderSummary {
   planId: PlanId | null
   amountKrw: number
   status: 'pending' | 'paid' | 'failed' | 'refunded' | 'canceled'
+  isTestMode: boolean
   createdAt: string
 }
 
@@ -43,10 +44,16 @@ function ProductCard({
   product,
   icon,
   onBuy,
+  disabled,
 }: {
   product: StoreProduct
   icon: React.ReactNode
   onBuy: () => void
+  // 지시서(결제시스템 추가 오류 수정 2번 "결제 요청 중 버튼 중복 클릭
+  // 방지"): 요금제 카드 버튼(아래)은 이미 checkoutLoading으로 막혀
+  // 있었지만, 이 AI 이용권 카드 버튼에는 그 처리가 빠져 있어 여러 번
+  // 눌리면 주문이 여러 건 생겼다 — 같은 방식으로 막는다.
+  disabled?: boolean
 }) {
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
@@ -64,7 +71,8 @@ function ProductCard({
         <button
           type="button"
           onClick={onBuy}
-          className="rounded-full bg-gradient-to-r from-indigo-600 to-purple-600 px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+          disabled={disabled}
+          className="rounded-full bg-gradient-to-r from-indigo-600 to-purple-600 px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-default disabled:opacity-60"
         >
           구매하기
         </button>
@@ -74,14 +82,15 @@ function ProductCard({
 }
 
 export default function BillingPage() {
-  const { user, dailyQuestionLimit, remainingQuestions, subscriptionPlan, currentPeriodEnd, tossPaymentsEnabled } = useAuth()
+  const { user, dailyQuestionLimit, remainingQuestions, subscriptionPlan, currentPeriodEnd, tossPaymentsEnabled, tossTestMode } =
+    useAuth()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { notice, showComingSoon } = useComingSoonNotice()
   const [receiptEmail, setReceiptEmail] = useState(user?.email ?? '')
   const [orders, setOrders] = useState<OrderSummary[]>([])
   const [confirmMessage, setConfirmMessage] = useState<string | null>(null)
-  const { startCheckout, loading: checkoutLoading } = useTossCheckout()
+  const { startCheckout, loading: checkoutLoading, error: checkoutError } = useTossCheckout()
 
   // 지시서(3번 "테스트 결제 환경 ... 구조를 구현" / 9~10번 "실제 PG
   // 결제·자동결제는 절대 활성화하지 않음"): 서버(TOSS_SECRET_KEY)와
@@ -197,6 +206,23 @@ export default function BillingPage() {
         </div>
       )}
 
+      {/* 지시서(결제시스템 추가 오류 수정 5번 "결제 실패 사유를 회원
+          화면에 명확히 표시"): 결제창을 못 띄웠거나 결제가 거부된
+          이유(useTossCheckout의 error)를 지금까지는 콘솔에만 남기고
+          화면에는 아무것도 보여주지 않았다 — 눈에 보이는 배너로
+          올린다. */}
+      {checkoutError && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+          {checkoutError}
+        </div>
+      )}
+
+      {tossPaymentsEnabled && tossTestMode && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+          지금은 테스트 결제 모드예요. 실제로 돈이 결제되지 않아요.
+        </div>
+      )}
+
       {/* 현재 구독 요금제 + 다음 결제 예정일 + 남은 AI 이용량 */}
       <div className="flex flex-col gap-4 rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-600 via-indigo-500 to-purple-600 p-5 text-white shadow-lg shadow-indigo-500/20">
         <div className="flex items-center justify-between">
@@ -279,7 +305,13 @@ export default function BillingPage() {
         <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">AI 추가 이용권 구매</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {AI_PASS_PRODUCTS.map((p) => (
-            <ProductCard key={p.id} product={p} icon={<Sparkles size={18} />} onBuy={() => handleCheckout('ai_pass', p.id)} />
+            <ProductCard
+              key={p.id}
+              product={p}
+              icon={<Sparkles size={18} />}
+              onBuy={() => handleCheckout('ai_pass', p.id)}
+              disabled={checkoutLoading}
+            />
           ))}
         </div>
       </div>
@@ -334,6 +366,13 @@ export default function BillingPage() {
                 <div>
                   <p className="font-medium text-slate-800 dark:text-slate-100">
                     {o.productType === 'subscription' ? `${(o.planId ?? '').toUpperCase()} 요금제` : o.productId}
+                    {/* 지시서 6번 "테스트 주문과 실제 승인된 결제를 명확하게
+                        구분": 결제내역에서도 한눈에 구분되게 한다. */}
+                    {o.isTestMode && (
+                      <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                        테스트
+                      </span>
+                    )}
                   </p>
                   <p className="text-xs text-slate-400 dark:text-slate-500">{new Date(o.createdAt).toLocaleDateString('ko-KR')}</p>
                 </div>

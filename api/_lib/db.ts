@@ -1004,6 +1004,13 @@ export function ensureBillingTables() {
       // src/data/billingPlans.ts에서만 바뀌므로, DB CHECK로 이중
       // 관리하면 상품 추가 때마다 마이그레이션이 또 필요해진다).
       await sql`ALTER TABLE billing_orders ADD COLUMN IF NOT EXISTS product_id TEXT`
+
+      // 지시서(결제시스템 추가 오류 수정 6번 "테스트 주문과 실제 승인된
+      // 결제를 명확하게 구분"): 주문을 만든 시점의 토스 키가 테스트
+      // 키였는지를 그 주문에 그대로 남긴다 — 나중에 실제 키로
+      // 바뀌어도 과거 테스트 주문의 표시가 바뀌지 않는다. 기존 행이
+      // 없는 테이블이라 DEFAULT true로 추가해도 데이터 영향이 없다.
+      await sql`ALTER TABLE billing_orders ADD COLUMN IF NOT EXISTS is_test_mode BOOLEAN NOT NULL DEFAULT true`
     })().catch((err) => {
       billingTablesReady = null
       throw err
@@ -1234,6 +1241,7 @@ export interface BillingOrderRow {
   status: 'pending' | 'paid' | 'failed' | 'refunded' | 'canceled'
   product_type: 'subscription' | 'ai_pass'
   product_id: string | null
+  is_test_mode: boolean
   created_at: string
   updated_at: string
 }
