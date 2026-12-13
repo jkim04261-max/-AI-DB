@@ -1618,7 +1618,7 @@ function sql(strings, ...values) {
   // --- api/_lib/billing.ts: createPendingOrder/confirmOrderPayment/
   // listUserOrders (PR #188 — PG 테스트 결제 연동) ---
   if (has(text, 'INSERT INTO billing_orders')) {
-    const [userId, orderNo, planId, amountKrw, productType, productId] = values
+    const [userId, orderNo, planId, amountKrw, productType, productId, isTestMode] = values
     const now = new Date().toISOString()
     state.billingOrders.push({
       id: state.nextBillingOrderId++,
@@ -1632,6 +1632,7 @@ function sql(strings, ...values) {
       status: 'pending',
       product_type: productType,
       product_id: productId,
+      is_test_mode: isTestMode,
       created_at: now,
       updated_at: now,
     })
@@ -1641,6 +1642,31 @@ function sql(strings, ...values) {
     const [orderNo, userId] = values
     const row = state.billingOrders.find((o) => o.order_no === orderNo && o.user_id === userId)
     return Promise.resolve({ rows: row ? [row] : [] })
+  }
+  // 결제시스템 추가 오류 수정 1·4·7번: 오래된(= 토스가 결제키를 발급한
+  // 적조차 없는) pending 주문을 일괄 만료 처리한다 — 파라미터가 없는
+  // 전역 UPDATE라, 주문번호 하나만 대상으로 하는 아래 두 분기보다
+  // 먼저 매칭되게 둔다.
+  if (has(text, "WHERE status = 'pending' AND pg_payment_id IS NULL")) {
+    const cutoff = Date.now() - 30 * 60 * 1000
+    for (const o of state.billingOrders) {
+      if (o.status === 'pending' && o.pg_payment_id === null && new Date(o.created_at).getTime() < cutoff) {
+        o.status = 'canceled'
+        o.updated_at = new Date().toISOString()
+      }
+    }
+    return Promise.resolve({ rows: [] })
+  }
+  // 결제시스템 추가 오류 수정 3번: markOrderCanceled — 본인 소유 +
+  // pending 상태인 주문만 닫고, 실제로 바뀐 행이 있어야만 RETURNING으로
+  // id를 돌려준다(billing-cancel API가 이 값으로 성공 여부를 판단한다).
+  if (has(text, "SET status = 'canceled'") && has(text, 'AND user_id =') && has(text, 'RETURNING id')) {
+    const [orderNo, userId] = values
+    const row = state.billingOrders.find((o) => o.order_no === orderNo && o.user_id === userId && o.status === 'pending')
+    if (!row) return Promise.resolve({ rows: [] })
+    row.status = 'canceled'
+    row.updated_at = new Date().toISOString()
+    return Promise.resolve({ rows: [{ id: row.id }] })
   }
   if (has(text, "UPDATE billing_orders SET status = 'failed'")) {
     const [orderNo] = values

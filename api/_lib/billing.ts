@@ -1,6 +1,29 @@
 import { randomBytes } from 'node:crypto'
 import { sql, ensureBillingTables, type PaidPlanId, type BillingOrderRow } from './db'
-import { confirmTossPayment, TossPaymentsError } from './tossPayments'
+import { confirmTossPayment, getTossConfig, TossPaymentsError } from './tossPayments'
+
+// 지시서(결제시스템 추가 오류 수정 1·4번 "결제창이 열리지 않아도 주문이
+// 누적되는 원인" / "일정 시간이 지난 미완료 주문의 만료 처리"): 주문은
+// 결제창을 띄우기 전에 서버가 먼저 만들어 두는 구조라(토스 결제창에
+// 넘길 orderId가 필요해서) 그 자체는 정상이다 — 문제는 결제창이 끝까지
+// 못 열리거나(SDK 로드 실패, 사용자가 닫음) 사용자가 그냥 페이지를
+// 떠난 경우 그 'pending' 행을 아무도 정리하지 않는다는 점이다.
+// pg_payment_id가 없는(토스가 결제키를 발급한 적조차 없는, 즉 승인
+// 절차가 시작되지도 않은) pending 주문만, 일정 시간이 지나면 자동으로
+// canceled로 닫는다 — 지시서 7번 "PG 승인 여부를 먼저 검증한 후
+// 안전하게 정리"에 따라 pg_payment_id가 있는(토스 쪽에서 뭔가 진행된)
+// 주문은 이 함수가 건드리지 않고 그대로 사람이 들여다볼 수 있게
+// 남긴다. 상태를 'failed'가 아니라 'canceled'로 두는 이유: '결제
+// 실패'는 토스가 실제로 승인을 거부한 경우(confirmOrderPayment의
+// catch, 지시서 6·9번)에만 쓰고, 여기처럼 PG에 요청 자체가 간 적도
+// 없는 경우는 '취소됨'이 더 정확하다.
+async function expireStalePendingOrders(): Promise<void> {
+  await sql`
+    UPDATE billing_orders
+    SET status = 'canceled', updated_at = now()
+    WHERE status = 'pending' AND pg_payment_id IS NULL AND created_at < now() - interval '30 minutes'
+  `
+}
 
 // 지시서(누리AI PR #187 — 결제정보 DB 및 회원별 구독관리 1단계): 이
 // 화면·API가 "현재 회원의 요금제가 뭔지" 물을 때 거치는 단일 창구다.
@@ -102,11 +125,33 @@ export async function createPendingOrder(
   if (amountKrw <= 0) throw new InvalidProductError()
 
   const orderNo = `NURI-${Date.now()}-${randomBytes(6).toString('hex')}`
+  // getTossConfig()가 null일 수 없다 — 이 함수를 부르는 유일한 경로
+  // (api/auth/me.ts의 billing-checkout)가 isTossPaymentsConfigured()
+  // 확인을 먼저 거친다. 그래도 타입상 null일 수 있어 방어적으로
+  // isTestMode 기본값(true, 더 안전한 쪽)을 둔다.
+  const isTestMode = getTossConfig()?.isTestMode ?? true
   await sql`
-    INSERT INTO billing_orders (user_id, order_no, plan_id, amount_krw, product_type, product_id, kind, status)
-    VALUES (${userId}, ${orderNo}, ${planId}, ${amountKrw}, ${productType}, ${productId}, 'subscribe', 'pending')
+    INSERT INTO billing_orders (user_id, order_no, plan_id, amount_krw, product_type, product_id, is_test_mode, kind, status)
+    VALUES (${userId}, ${orderNo}, ${planId}, ${amountKrw}, ${productType}, ${productId}, ${isTestMode}, 'subscribe', 'pending')
   `
   return { orderNo, amountKrw, orderName }
+}
+
+// 지시서(결제시스템 추가 오류 수정 3번 "PG 결제창 실행 실패 시 주문
+// 상태를 적절하게 변경"): 서버가 주문을 만들어 둔 뒤 프런트가 토스
+// 결제창을 띄우지 못했을 때(SDK 로드 실패, 결제창을 사용자가 그냥
+// 닫음 등) 호출된다. confirmOrderPayment와 똑같이 "본인 소유 +
+// pending 상태인 행만" 건드리므로, 이미 승인됐거나 다른 회원의
+// 주문번호로는 아무 일도 일어나지 않는다. expireStalePendingOrders와
+// 같은 이유로 'canceled'를 쓴다 — 토스에 요청이 간 적 없는 주문이다.
+export async function markOrderCanceled(userId: number, orderNo: string): Promise<boolean> {
+  await ensureBillingTables()
+  const result = await sql<{ id: number }>`
+    UPDATE billing_orders SET status = 'canceled', updated_at = now()
+    WHERE order_no = ${orderNo} AND user_id = ${userId} AND status = 'pending'
+    RETURNING id
+  `
+  return result.rows.length > 0
 }
 
 export interface ConfirmResult {
@@ -136,6 +181,7 @@ export async function confirmOrderPayment(
   clientAmount: number,
 ): Promise<ConfirmResult> {
   await ensureBillingTables()
+  await expireStalePendingOrders()
 
   const orderResult = await sql<BillingOrderRow>`
     SELECT * FROM billing_orders WHERE order_no = ${orderNo} AND user_id = ${userId}
@@ -202,6 +248,10 @@ export async function confirmOrderPayment(
 // userId만 넘긴다(me.ts의 billing-orders 액션).
 export async function listUserOrders(userId: number): Promise<BillingOrderRow[]> {
   await ensureBillingTables()
+  // 지시서(4번 "일정 시간이 지난 미완료 주문의 만료 처리"): 화면을 열
+  // 때마다 오래된 pending 주문을 정리해, "결제창이 안 열렸는데 결제내역
+  // 에는 영원히 '처리 중'으로 남는" 문제가 재발하지 않게 한다.
+  await expireStalePendingOrders()
   const result = await sql<BillingOrderRow>`
     SELECT * FROM billing_orders WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 50
   `
