@@ -226,6 +226,57 @@ async function run() {
     )
     t.assert(confirmRes.statusCode === 200 && confirmRes.body.ok === true, 'AI 추가 이용권 결제도 승인된다')
     t.assert(mock.state.userSubscriptions.get(40) === undefined, 'AI 추가 이용권 결제는 구독 상태를 만들지 않는다(요금제와 무관)')
+    t.assert(mock.state.users.get(40).ai_recommend_tickets === 10, 'ai-pass-10 결제 승인 시 AI 추천 이용권이 정확히 10회 지급된다')
+
+    // --- 같은 승인 요청이 중복으로 와도 이용권이 또 지급되지 않는다 ---
+    const dupConfirmRes = mockRes()
+    await meHandler(
+      { method: 'POST', query: { action: 'billing-confirm' }, body: { orderNo: checkoutRes.body.orderNo, paymentKey: 'pk-3', amount: 1000 }, headers: { cookie } },
+      dupConfirmRes,
+    )
+    t.assert(dupConfirmRes.statusCode === 200 && dupConfirmRes.body.alreadyProcessed === true, '같은 주문의 중복 승인 요청은 이미 처리됨으로 응답한다')
+    t.assert(mock.state.users.get(40).ai_recommend_tickets === 10, '중복 승인 요청으로는 이용권이 다시 지급되지 않는다')
+  }
+
+  // --- AI 질문 30회 추가권도 올바른 수량으로 지급된다 ---
+  mock.reset()
+  mock.seedUser(41, { email: 'passbuyer30@test.com' })
+  stubTossFetch()
+  {
+    const cookie = cookieHeaderFor(auth, 41, 0, 'passbuyer30@test.com')
+    const checkoutRes = mockRes()
+    await meHandler(
+      { method: 'POST', query: { action: 'billing-checkout' }, body: { productType: 'ai_pass', productId: 'ai-pass-30' }, headers: { cookie } },
+      checkoutRes,
+    )
+    const confirmRes = mockRes()
+    await meHandler(
+      { method: 'POST', query: { action: 'billing-confirm' }, body: { orderNo: checkoutRes.body.orderNo, paymentKey: 'pk-3b', amount: 2500 }, headers: { cookie } },
+      confirmRes,
+    )
+    t.assert(confirmRes.statusCode === 200 && confirmRes.body.ok === true, 'ai-pass-30 결제도 승인된다')
+    t.assert(mock.state.users.get(41).ai_recommend_tickets === 30, 'ai-pass-30 결제 승인 시 AI 추천 이용권이 정확히 30회 지급된다')
+  }
+
+  // --- 결제 실패 시 AI 추가 이용권도 지급되지 않는다 ---
+  mock.reset()
+  mock.seedUser(42, { email: 'passfail@test.com' })
+  {
+    const cookie = cookieHeaderFor(auth, 42, 0, 'passfail@test.com')
+    stubTossFetch()
+    const checkoutRes = mockRes()
+    await meHandler(
+      { method: 'POST', query: { action: 'billing-checkout' }, body: { productType: 'ai_pass', productId: 'ai-pass-10' }, headers: { cookie } },
+      checkoutRes,
+    )
+    stubTossFetch({ ok: false, code: 'REJECT_CARD_COMPANY' })
+    const confirmRes = mockRes()
+    await meHandler(
+      { method: 'POST', query: { action: 'billing-confirm' }, body: { orderNo: checkoutRes.body.orderNo, paymentKey: 'pk-3c', amount: 1000 }, headers: { cookie } },
+      confirmRes,
+    )
+    t.assert(confirmRes.statusCode === 400, '토스가 거부하면 AI 이용권 결제도 400으로 안내한다')
+    t.assert(mock.state.users.get(42).ai_recommend_tickets === 0, '결제가 거부되면 AI 추가 이용권이 지급되지 않는다')
   }
 
   // --- 알 수 없는 상품으로는 체크아웃할 수 없다 ---
