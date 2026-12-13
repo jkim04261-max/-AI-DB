@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { sql, ensureBillingTables, type PaidPlanId, type BillingOrderRow } from './db'
 import { confirmTossPayment, getTossConfig, TossPaymentsError } from './tossPayments'
+import { addAiRecommendTickets } from './ticketLimit'
 
 // 지시서(결제시스템 추가 오류 수정 1·4번 "결제창이 열리지 않아도 주문이
 // 누적되는 원인" / "일정 시간이 지난 미완료 주문의 만료 처리"): 주문은
@@ -75,6 +76,18 @@ const PLAN_PRICE_KRW: Record<PaidPlanId, number> = {
 const AI_PASS_PRICE_KRW: Record<string, number> = {
   'ai-pass-10': 1000,
   'ai-pass-30': 2500,
+}
+
+// 지시서(결제 승인 및 이용권 지급 검증 2번 "AI 추가 이용권 10회 결제
+// 시 회원의 이용권 잔액에 정확히 10회가 지급되는지 확인"): 이 상품(
+// src/data/billingPlans.ts의 AI_PASS_PRODUCTS, "오늘 하루 질문 N회를
+// 더 쓸 수 있어요")이 깎는/채우는 대상은 만능마켓이 이미 쓰고 있는
+// users.ai_recommend_tickets다(하루 무료 한도가 바닥났을 때 대신
+// 깎이는 계정 단위 이용권, api/_lib/ticketLimit.ts 참고) — 새 컬럼을
+// 만들지 않고 기존 지급·소비 경로를 그대로 재사용한다.
+const AI_PASS_TICKET_COUNT: Record<string, number> = {
+  'ai-pass-10': 10,
+  'ai-pass-30': 30,
 }
 
 export type BillingProductType = 'subscription' | 'ai_pass'
@@ -236,10 +249,14 @@ export async function confirmOrderPayment(
         plan_id = ${order.plan_id}, status = 'active', current_period_end = ${periodEnd}, canceled_at = NULL, updated_at = now()
     `
   }
-  // 지시서(product_type === 'ai_pass'): 결제 기록(billing_orders)만
-  // 'paid'로 남기고, 실제 AI 이용권 지급 로직은 이번 PR의 범위가
-  // 아니다(가격 미정 상품은 createPendingOrder가 이미 막는다 — 가격이
-  // 확정되고 지급 로직이 설계되면 후속 PR에서 여기 연결한다).
+  // 지시서(결제 승인 및 이용권 지급 검증 2·4번 "이용권 잔액에 정확히
+  // N회가 지급" / "중복 승인 시 중복 지급 방지"): 여기 도달하는 건
+  // claimed.rows가 1개(이 UPDATE가 pending→paid로 바꾼 게 이 요청
+  // 하나뿐)일 때만이라, 같은 주문번호로 재시도·중복 콜백이 와도
+  // addAiRecommendTickets가 두 번 불리지 않는다.
+  if (order.product_type === 'ai_pass' && order.product_id && order.product_id in AI_PASS_TICKET_COUNT) {
+    await addAiRecommendTickets(userId, AI_PASS_TICKET_COUNT[order.product_id])
+  }
 
   return { ok: true, alreadyProcessed: false }
 }
