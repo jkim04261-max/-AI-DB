@@ -68,4 +68,40 @@ test.describe('공개 상품·정책 화면 (PG 심사용)', () => {
     await page.getByLabel('사업자 및 이용 안내').getByRole('link', { name: '상품·요금 안내' }).click()
     await expect(page).toHaveURL(/\/pricing$/)
   })
+
+  // 지시서(PR #193 병합 전 최종 점검 1·4번): 내부 개발·법률 검토용
+  // 메모("TODO", "법률 검토 필요", "개발자 확인 필요" 등)가 실수로
+  // 고객 화면에 그대로 노출되지는 않는지, 실제로 렌더링된 화면 텍스트
+  // 기준으로 자동 검증한다(소스 코드 주석은 어차피 화면에 나오지
+  // 않으므로 대상이 아니다 — document.body.innerText로 확인).
+  for (const path of ['/pricing', '/terms', '/privacy', '/refund-policy']) {
+    test(`${path} 화면에 내부 개발·법률 검토용 문구가 노출되지 않는다`, async ({ page }) => {
+      await failUnmockedApiCalls(page)
+      await mockMe(page, { user: null })
+
+      await page.goto(path)
+      const bodyText = await page.evaluate(() => document.body.innerText)
+
+      for (const forbidden of ['TODO', '법률 검토 필요', '개발자 확인 필요']) {
+        expect(bodyText, `${path}에 "${forbidden}" 문구가 남아있으면 안 된다`).not.toContain(forbidden)
+      }
+    })
+  }
+
+  // 지시서(PR #193 병합 전 최종 점검 3번): "회원 탈퇴 시 결제기록
+  // 삭제 문제와 법정 보존기간 불일치"는 아직 해결되지 않은 상태(분리
+  // 보존 기능은 PR #194, 아직 미병합)이므로, /privacy가 이미 해결된
+  // 것처럼 허위로 안내하지 않고 현재 실제 동작(탈퇴 시 결제기록도
+  // 함께 삭제됨)을 있는 그대로 알리는지 화면 텍스트로 확인한다.
+  test('/privacy가 탈퇴 시 결제기록이 함께 삭제되는 현재 동작을 사실대로 안내한다', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: null })
+
+    await page.goto('/privacy')
+    const bodyText = await page.evaluate(() => document.body.innerText)
+
+    expect(bodyText).toContain('결제·주문 기록을 포함한 모든 데이터')
+    expect(bodyText).toContain('분리 보관·파기하는 기능은 아직 구현되어 있지 않으며')
+    expect(bodyText).not.toContain('수집하지 않습니다')
+  })
 })
