@@ -31,6 +31,10 @@ const state = {
   userSubscriptions: new Map(), // user_id -> { user_id, plan_id, status, started_at, current_period_end, canceled_at, created_at, updated_at }
   billingOrders: [], // { id, user_id, order_no, pg_payment_id, pg_provider, plan_id, amount_krw, kind, status, created_at, updated_at }
   nextBillingOrderId: 1,
+  retainedBillingRecords: [], // { id, original_user_id, original_order_id, order_no, ..., account_email_snapshot, retention_until }
+  nextRetainedBillingRecordId: 1,
+  accountDeletionEvents: [], // { id, original_user_id, account_email_snapshot, requested_at, completed_at, status, billing_records_archived, error_message }
+  nextAccountDeletionEventId: 1,
   nextNaverLinkTokenId: 1,
   characters: [], // { id, user_id, companion_type, stage, custom_profession_label, focus_percent }
   knowledgeEntries: [], // { id, user_id, character_id, profession, custom_profession_label, title, original_content, final_content, verification_status, verification_explanation, client_request_id, source, mission_type, age_tier_at_save, knowledge_category }
@@ -105,6 +109,10 @@ function reset() {
   state.userSubscriptions.clear()
   state.billingOrders = []
   state.nextBillingOrderId = 1
+  state.retainedBillingRecords = []
+  state.nextRetainedBillingRecordId = 1
+  state.accountDeletionEvents = []
+  state.nextAccountDeletionEventId = 1
   state.nextNaverLinkTokenId = 1
   state.characters = []
   state.knowledgeEntries = []
@@ -1695,6 +1703,152 @@ function sql(strings, ...values) {
       .slice(0, 50)
     return Promise.resolve({ rows })
   }
+  // --- api/account/delete.ts: Blob URL collection before deletion ---
+  if (has(text, 'SELECT a.url') && has(text, 'FROM message_attachments a') && has(text, 'c.user_id =')) {
+    const [userId] = values
+    const convIds = new Set([...state.conversations.values()].filter((c) => c.user_id === userId).map((c) => c.id))
+    const messageIds = new Set(state.messages.filter((m) => convIds.has(m.conversation_id)).map((m) => m.id))
+    const rows = state.attachments.filter((a) => messageIds.has(a.message_id)).map((a) => ({ url: a.url }))
+    return Promise.resolve({ rows })
+  }
+
+  // --- api/_lib/accountDeletion.ts: pre-check count before archiving ---
+  if (has(text, 'SELECT COUNT(*)::int AS count FROM billing_orders WHERE user_id =')) {
+    const [userId] = values
+    const count = state.billingOrders.filter((o) => o.user_id === userId).length
+    return Promise.resolve({ rows: [{ count }] })
+  }
+
+  // --- api/_lib/billingRetention.ts: archiveBillingOrdersForWithdrawal's
+  // single DELETE...RETURNING -> INSERT...SELECT CTE ("move" pattern). The
+  // mock does this as two explicit steps (filter-out + push) instead of a
+  // real CTE, but the net effect (and the row count handed back) is the
+  // same: every billing_orders row for this user is gone from
+  // billing_orders and now exists in retainedBillingRecords. A test can
+  // set state.forceBillingArchiveFailure to simulate the archive step
+  // itself throwing (e.g. a transient DB error) — billing_orders is left
+  // untouched in that case, mirroring Postgres rolling back the whole CTE.
+  if (has(text, 'WITH removed AS', 'DELETE FROM billing_orders WHERE user_id =') && has(text, 'INSERT INTO retained_billing_records')) {
+    if (state.forceBillingArchiveFailure) {
+      throw new Error('simulated billing archive failure')
+    }
+    const [userId, accountEmailSnapshot, retentionUntil] = values
+    const toArchive = state.billingOrders.filter((o) => o.user_id === userId)
+    state.billingOrders = state.billingOrders.filter((o) => o.user_id !== userId)
+    const archivedIds = []
+    for (const o of toArchive) {
+      const id = state.nextRetainedBillingRecordId++
+      state.retainedBillingRecords.push({
+        id,
+        original_user_id: o.user_id,
+        original_order_id: o.id,
+        order_no: o.order_no,
+        pg_payment_id: o.pg_payment_id,
+        pg_provider: o.pg_provider,
+        plan_id: o.plan_id,
+        product_type: o.product_type,
+        product_id: o.product_id,
+        amount_krw: o.amount_krw,
+        kind: o.kind,
+        status: o.status,
+        is_test_mode: o.is_test_mode,
+        order_created_at: o.created_at,
+        order_updated_at: o.updated_at,
+        account_email_snapshot: accountEmailSnapshot,
+        withdrawal_requested_at: new Date().toISOString(),
+        retention_until: retentionUntil,
+      })
+      archivedIds.push({ id })
+    }
+    return Promise.resolve({ rows: archivedIds })
+  }
+
+  // --- api/_lib/accountDeletion.ts: DELETE FROM users ... RETURNING id —
+  // simulates every ON DELETE CASCADE FK that actually exists in
+  // api/_lib/db.ts, so a test can assert the full fan-out of what a
+  // withdrawal removes. billing_orders is deliberately included here too
+  // (even though the normal withdrawal flow already emptied it via the
+  // archive step above) so this stays correct for any caller that deletes
+  // a user without going through that step first.
+  if (has(text, 'DELETE FROM users WHERE id =') && has(text, 'RETURNING id')) {
+    const [userId] = values
+    const existed = state.users.has(userId)
+    if (!existed) return Promise.resolve({ rows: [] })
+    const user = state.users.get(userId)
+    state.users.delete(userId)
+    state.usersByEmail.delete(user.email)
+    state.passwordResetTokens = state.passwordResetTokens.filter((t) => t.user_id !== userId)
+    state.emailVerificationTokens = state.emailVerificationTokens.filter((t) => t.user_id !== userId)
+    state.userIdentities = state.userIdentities.filter((r) => r.user_id !== userId)
+    const convIds = new Set([...state.conversations.values()].filter((c) => c.user_id === userId).map((c) => c.id))
+    for (const id of convIds) state.conversations.delete(id)
+    const removedMessageIds = new Set(state.messages.filter((m) => convIds.has(m.conversation_id)).map((m) => m.id))
+    state.messages = state.messages.filter((m) => !convIds.has(m.conversation_id))
+    state.attachments = state.attachments.filter((a) => !removedMessageIds.has(a.message_id))
+    const charIds = new Set(state.characters.filter((c) => c.user_id === userId).map((c) => c.id))
+    state.characters = state.characters.filter((c) => c.user_id !== userId)
+    state.knowledgeEntries = state.knowledgeEntries.filter((e) => e.user_id !== userId)
+    state.characterMessages = state.characterMessages.filter((m) => m.user_id !== userId)
+    state.examAttempts = state.examAttempts.filter((a) => a.user_id !== userId)
+    for (const id of charIds) {
+      for (const key of [...state.quizFirsts]) if (key.startsWith(`${id}|`)) state.quizFirsts.delete(key)
+      for (const key of [...state.examFirsts]) if (key.startsWith(`${id}|`)) state.examFirsts.delete(key)
+    }
+    state.userSubscriptions.delete(userId)
+    state.billingOrders = state.billingOrders.filter((o) => o.user_id !== userId)
+    return Promise.resolve({ rows: [{ id: userId }] })
+  }
+
+  // --- api/_lib/accountDeletion.ts: 탈퇴 결과 감사 로그 ---
+  if (has(text, 'INSERT INTO account_deletion_events') && has(text, "'completed'")) {
+    const [userId, email, billingRecordsArchived] = values
+    state.accountDeletionEvents.push({
+      id: state.nextAccountDeletionEventId++,
+      original_user_id: userId,
+      account_email_snapshot: email,
+      requested_at: new Date().toISOString(),
+      completed_at: new Date().toISOString(),
+      status: 'completed',
+      billing_records_archived: billingRecordsArchived,
+      error_message: null,
+    })
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'INSERT INTO account_deletion_events') && has(text, "'failed'")) {
+    const [userId, email, billingRecordsArchived, errorMessage] = values
+    state.accountDeletionEvents.push({
+      id: state.nextAccountDeletionEventId++,
+      original_user_id: userId,
+      account_email_snapshot: email,
+      requested_at: new Date().toISOString(),
+      completed_at: new Date().toISOString(),
+      status: 'failed',
+      billing_records_archived: billingRecordsArchived,
+      error_message: errorMessage,
+    })
+    return Promise.resolve({ rows: [] })
+  }
+
+  // --- api/_lib/billingRetention.ts: admin-only summary/listing/purge ---
+  if (has(text, 'COUNT(*)::int AS total') && has(text, 'FROM retained_billing_records')) {
+    const total = state.retainedBillingRecords.length
+    const pending = state.retainedBillingRecords.filter((r) => new Date(r.retention_until).getTime() < Date.now()).length
+    return Promise.resolve({ rows: [{ total, pending_purge: pending }] })
+  }
+  if (has(text, 'SELECT * FROM retained_billing_records WHERE original_user_id =')) {
+    const [originalUserId] = values
+    const rows = state.retainedBillingRecords
+      .filter((r) => r.original_user_id === originalUserId)
+      .sort((a, b) => new Date(b.order_created_at).getTime() - new Date(a.order_created_at).getTime())
+    return Promise.resolve({ rows })
+  }
+  if (has(text, 'DELETE FROM retained_billing_records') && has(text, 'WHERE retention_until < now()') && has(text, 'RETURNING id')) {
+    const now = Date.now()
+    const toPurge = state.retainedBillingRecords.filter((r) => new Date(r.retention_until).getTime() < now)
+    state.retainedBillingRecords = state.retainedBillingRecords.filter((r) => new Date(r.retention_until).getTime() >= now)
+    return Promise.resolve({ rows: toPurge.map((r) => ({ id: r.id })) })
+  }
+
   if (has(text, 'INSERT INTO user_subscriptions') && has(text, 'ON CONFLICT (user_id) DO UPDATE')) {
     const [userId, planId, periodEnd] = values
     const now = new Date().toISOString()

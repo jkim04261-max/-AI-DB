@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { del } from '@vercel/blob'
 import { ensureConversationsTables, sql } from '../_lib/db'
 import { getSessionUser, buildClearedSessionCookie } from '../_lib/auth'
+import { deleteAccountWithRetention, AccountNotFoundError } from '../_lib/accountDeletion'
 
 // Permanently deletes the signed-in user's account and all of their data.
 // The caller's identity comes only from the session cookie (session.sub) —
@@ -33,23 +34,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       WHERE c.user_id = ${session.sub}
     `
 
-    // Deleting the user row cascades to conversations -> messages ->
-    // message_attachments via the ON DELETE CASCADE FKs set up in
-    // ensureConversationsTables (api/_lib/db.ts) — the same "single
-    // statement = atomic, no partial deletes" approach already used by
-    // conversation deletion (see handleDelete in
-    // api/conversations/[id].ts). Scoping the DELETE to the session's own
-    // id (rather than a separate ownership check) also means this can only
-    // ever remove the caller's own account.
-    const result = await sql<{ id: number }>`
-      DELETE FROM users
-      WHERE id = ${session.sub}
-      RETURNING id
-    `
-    if (result.rows.length === 0) {
-      res.status(404).json({ error: '계정을 찾을 수 없어요.' })
-      return
-    }
+    // 지시서(회원 탈퇴 시 법정 거래기록 분리 보존 기능 개발): 실제
+    // "회원 데이터 삭제"는 deleteAccountWithRetention(api/_lib/
+    // accountDeletion.ts)이 맡는다 — 전자상거래법상 보존 대상인
+    // billing_orders 행을 retained_billing_records로 먼저 안전하게
+    // 옮긴 뒤에만(그리고 그 개수가 맞는지 확인한 뒤에만) users 행을
+    // 지운다. 이전에는 이 함수가 DELETE FROM users를 직접 실행해
+    // billing_orders까지 CASCADE로 그냥 사라지게 했었다 — 지금은 그
+    // 대신 보존 로직을 거친다. 그 외 동작(먼저 Blob URL을 모아두고,
+    // 탈퇴 뒤 베스트에포트로 Blob 파일을 지우고, 세션 쿠키를 지우는 것)
+    // 은 전혀 바꾸지 않았다.
+    const result = await deleteAccountWithRetention(session.sub, session.email)
 
     // The account record itself (the data this endpoint promises to
     // delete) is already gone at this point. Deleting the now-orphaned
@@ -65,8 +60,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     res.setHeader('Set-Cookie', buildClearedSessionCookie())
-    res.status(200).json({ deleted: true })
+    res.status(200).json({ deleted: true, billingRecordsArchived: result.billingRecordsArchived })
   } catch (err) {
+    if (err instanceof AccountNotFoundError) {
+      res.status(404).json({ error: '계정을 찾을 수 없어요.' })
+      return
+    }
     console.error('[api/account/delete] unexpected error', err)
     res.status(500).json({ error: '계정을 삭제하는 중 오류가 발생했어요.' })
   }
