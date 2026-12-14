@@ -84,8 +84,16 @@ export default function TermsPage() {
         </p>
       </LegalSection>
 
-      <LegalSection title="10. 시행일">
-        <p>이 약관은 {EFFECTIVE_DATE}부터 시행됩니다.</p>
+      <LegalSection title="10. 유료 서비스 상품 및 결제 안내 (정식 운영 전 확정 예정)">
+        <p>누리AI는 요금제와 AI 추가 이용권을 제공할 예정입니다. 상품별 금액과 구체적인 제공 범위, 이용기간, 이용횟수 등은 <a href="/pricing" className="text-indigo-600 underline">공개 요금 안내</a> 및 실제 결제 화면에 명확히 표시합니다.</p>
+        <p>현재 결제시스템은 테스트 모드이며, 정식 유료 판매·자동결제 서비스가 시작된 상태가 아닙니다. 정식 운영 시 자동결제 주기 및 해지 방법은 사전 고지합니다.</p>
+      </LegalSection>
+      <LegalSection title="11. 청약철회·취소·환불 (정식 운영 전 확정 예정)">
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">⚠ 법률 검토 필요: 디지털 콘텐츠 제공 개시에 따른 청약철회 제한을 실제로 적용할지, 적용한다면 그 법적 요건(사전 고지·동의 등)을 갖췄는지는 정식 판매 전 확정해야 합니다.</p>
+        <p>관련 법령에 따른 소비자의 청약철회 및 환불 권리를 보장하며, 디지털 콘텐츠 제공 개시에 따른 법정 제한은 법령상 요건을 갖춘 경우에 한하여 사전에 고지합니다. 자세한 내용은 <a href="/refund-policy" className="text-indigo-600 underline">취소·환불 안내</a>를 확인해 주세요.</p>
+      </LegalSection>
+      <LegalSection title="12. 시행일">
+        <p>기존 약관 시행일은 {EFFECTIVE_DATE}이며, 아래 유료 서비스 관련 신규 조항은 정식 운영 전 검토·확정 후 공지합니다.</p>
       </LegalSection>
     </LegalPageLayout>
   )
