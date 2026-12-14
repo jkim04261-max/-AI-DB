@@ -13,4 +13,11 @@ export const PUBLIC_SELLER = {
   supportEmail: value(import.meta.env.VITE_PUBLIC_SUPPORT_EMAIL),
   supportPhone: value(import.meta.env.VITE_PUBLIC_SUPPORT_PHONE),
   supportHours: value(import.meta.env.VITE_PUBLIC_SUPPORT_HOURS),
+  // 지시서(PR #192 — 사업자 정보 등록 준비 및 PG 심사 최종 점검 4번
+  // "처리위탁 내용을 실제 서비스 구조와 비교해 수정이 필요한 항목을
+  // 정리"): 개인정보보호법상 개인정보 보호책임자는 이메일 주소 하나가
+  // 아니라 이름·직책·연락처를 지정해 공개해야 하는 별도 항목이라
+  // supportEmail과 분리한다. 비어 있으면 PrivacyPage가 TODO로 표시한다.
+  privacyOfficerName: value(import.meta.env.VITE_PUBLIC_PRIVACY_OFFICER_NAME),
+  privacyOfficerContact: value(import.meta.env.VITE_PUBLIC_PRIVACY_OFFICER_CONTACT),
 }
