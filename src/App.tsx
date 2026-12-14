@@ -22,6 +22,9 @@ import TermsPage from './pages/TermsPage'
 import PrivacyPage from './pages/PrivacyPage'
 import AiNoticePage from './pages/AiNoticePage'
 import AdminPage from './pages/AdminPage'
+import PricingPage from './pages/PricingPage'
+import RefundPolicyPage from './pages/RefundPolicyPage'
+import SellerInfoFooter from './components/SellerInfoFooter'
 
 // 지시서(누리AI 프리미엄 로그인 및 회원가입 UI 디자인 개선 1번 "로그인
 // 및 회원가입 화면에서 기존 좌측 사이드바를 숨기고 독립적인 전체 화면
@@ -55,6 +58,8 @@ export default function App() {
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/mypage" element={<MyPage />} />
       <Route path="/mypage/billing" element={<BillingPage />} />
+      <Route path="/pricing" element={<PricingPage />} />
+      <Route path="/refund-policy" element={<RefundPolicyPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -68,7 +73,7 @@ export default function App() {
   )
 
   if (isStandaloneAuthScreen) {
-    return routes
+    return <div className="flex min-h-screen flex-col">{routes}<SellerInfoFooter /></div>
   }
 
   return (
@@ -77,6 +82,7 @@ export default function App() {
       <div className="flex min-h-screen flex-1 flex-col">
         <Header />
         <main className="flex-1 pb-20 lg:pb-0">{routes}</main>
+        <SellerInfoFooter />
       </div>
       <BottomNav />
     </div>
