@@ -1019,6 +1019,80 @@ export function ensureBillingTables() {
   return billingTablesReady
 }
 
+let billingRetentionTablesReady: Promise<unknown> | null = null
+
+// 지시서(회원 탈퇴 시 법정 거래기록 분리 보존 기능 개발): 전자상거래법
+// 시행령 제6조에 따른 거래기록(계약·청약철회 5년, 대금결제·재화공급
+// 5년)을 회원 탈퇴 이후에도 그 보존기간 동안 남겨두기 위한 전용 테이블.
+// billing_orders와 달리 user_id를 users(id)를 가리키는 FK로 걸지
+// 않는다 — 탈퇴 처리가 끝나면 그 users 행 자체가 사라지므로, FK를
+// 걸면 CASCADE에 의해 이 보존 기록까지 함께 지워지는 모순이 생긴다.
+// original_user_id/original_order_id는 "예전에 이 번호였다"는 기록용
+// 평범한 정수일 뿐, 더 이상 존재하지 않는 행을 가리킬 수 있다.
+//
+// 채팅·AI 키우기 학습정보·비밀번호·로그인 토큰 등은 전혀 복사하지
+// 않는다 — 전자상거래법이 요구하는 "주문번호·결제일·상품명(을 구성하는
+// product_type/product_id/plan_id)·결제금액·상태"와, 거래 당사자를
+// 식별할 최소한의 정보(탈퇴 시점의 계정 이메일)만 담는다.
+export function ensureBillingRetentionTables() {
+  if (!billingRetentionTablesReady) {
+    billingRetentionTablesReady = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS retained_billing_records (
+          id SERIAL PRIMARY KEY,
+          original_user_id INTEGER NOT NULL,
+          original_order_id INTEGER NOT NULL,
+          order_no TEXT NOT NULL,
+          pg_payment_id TEXT,
+          pg_provider TEXT,
+          plan_id TEXT,
+          product_type TEXT NOT NULL,
+          product_id TEXT,
+          amount_krw INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          is_test_mode BOOLEAN NOT NULL,
+          order_created_at TIMESTAMPTZ NOT NULL,
+          order_updated_at TIMESTAMPTZ NOT NULL,
+          account_email_snapshot TEXT NOT NULL,
+          withdrawal_requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          retention_until TIMESTAMPTZ NOT NULL
+        )
+      `
+      // 파기 배치(purgeExpiredRetainedBillingRecords)가 "기간이 지난
+      // 행만" 훑을 때 전체 테이블 스캔을 피하기 위한 인덱스.
+      await sql`
+        CREATE INDEX IF NOT EXISTS retained_billing_records_retention_until_idx
+          ON retained_billing_records (retention_until)
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS retained_billing_records_original_user_id_idx
+          ON retained_billing_records (original_user_id)
+      `
+
+      // 회원 탈퇴 처리 자체의 성공/실패를 남기는 감사 로그. 성공이든
+      // 실패든 이 행은 users 테이블과 무관하게 영구히 남아야 하므로
+      // 여기도 FK를 걸지 않는다.
+      await sql`
+        CREATE TABLE IF NOT EXISTS account_deletion_events (
+          id SERIAL PRIMARY KEY,
+          original_user_id INTEGER NOT NULL,
+          account_email_snapshot TEXT NOT NULL,
+          requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          completed_at TIMESTAMPTZ,
+          status TEXT NOT NULL CHECK (status IN ('completed', 'failed')),
+          billing_records_archived INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT
+        )
+      `
+    })().catch((err) => {
+      billingRetentionTablesReady = null
+      throw err
+    })
+  }
+  return billingRetentionTablesReady
+}
+
 export { sql }
 
 export interface UserRow {
@@ -1244,4 +1318,36 @@ export interface BillingOrderRow {
   is_test_mode: boolean
   created_at: string
   updated_at: string
+}
+
+export interface RetainedBillingRecordRow {
+  id: number
+  original_user_id: number
+  original_order_id: number
+  order_no: string
+  pg_payment_id: string | null
+  pg_provider: string | null
+  plan_id: PaidPlanId | null
+  product_type: 'subscription' | 'ai_pass'
+  product_id: string | null
+  amount_krw: number
+  kind: 'subscribe' | 'renew' | 'refund'
+  status: 'pending' | 'paid' | 'failed' | 'refunded' | 'canceled'
+  is_test_mode: boolean
+  order_created_at: string
+  order_updated_at: string
+  account_email_snapshot: string
+  withdrawal_requested_at: string
+  retention_until: string
+}
+
+export interface AccountDeletionEventRow {
+  id: number
+  original_user_id: number
+  account_email_snapshot: string
+  requested_at: string
+  completed_at: string | null
+  status: 'completed' | 'failed'
+  billing_records_archived: number
+  error_message: string | null
 }
