@@ -44,6 +44,8 @@ const state = {
   nextExamAttemptId: 1,
   characterGrowthMilestones: [], // { id, user_id, character_id, companion_type, age_tier, profession, custom_profession_label, level_at_achievement, achieved_at }
   nextCharacterGrowthMilestoneId: 1,
+  adminAuditLogs: [], // { id, actor_email, action, target, result, created_at }
+  nextAdminAuditLogId: 1,
   quizFirsts: new Set(), // `${characterId}|${questionId}`
   examFirsts: new Set(), // `${characterId}|${profession}`
   nextKnowledgeEntryId: 1,
@@ -124,6 +126,8 @@ function reset() {
   state.nextExamAttemptId = 1
   state.characterGrowthMilestones = []
   state.nextCharacterGrowthMilestoneId = 1
+  state.adminAuditLogs = []
+  state.nextAdminAuditLogId = 1
   state.quizFirsts.clear()
   state.examFirsts.clear()
   state.nextKnowledgeEntryId = 1
@@ -592,6 +596,49 @@ function sql(strings, ...values) {
   if (has(text, 'INSERT INTO auth_rate_limit_hits')) {
     const [key] = values
     state.rateLimitHits.push({ key, created_at: Date.now() })
+    return Promise.resolve({ rows: [] })
+  }
+
+  // --- api/admin/stats.ts ---
+  if (has(text, 'COUNT(*)::int AS count FROM users') && !has(text, 'WHERE')) {
+    return Promise.resolve({ rows: [{ count: state.users.size }] })
+  }
+  if (has(text, 'COUNT(*)::int AS count FROM conversations')) {
+    return Promise.resolve({ rows: [{ count: state.conversations.size }] })
+  }
+  if (has(text, 'COUNT(*)::int AS count FROM messages') && !has(text, 'is_error')) {
+    return Promise.resolve({ rows: [{ count: state.messages.length }] })
+  }
+  if (has(text, 'COUNT(*)::int AS count FROM message_attachments')) {
+    return Promise.resolve({ rows: [{ count: state.attachments.length }] })
+  }
+
+  // --- api/admin/ai-usage.ts ---
+  if (has(text, 'COUNT(*)::int AS total', "WHERE role = 'ai'")) {
+    const aiMessages = state.messages.filter((m) => m.role === 'ai')
+    const total = aiMessages.length
+    const failed = aiMessages.filter((m) => m.is_error).length
+    return Promise.resolve({ rows: [{ total, success: total - failed, failed, today: total }] })
+  }
+  if (has(text, 'SELECT id, created_at, ai_provider, content', "role = 'ai' AND is_error = true")) {
+    const rows = state.messages
+      .filter((m) => m.role === 'ai' && m.is_error)
+      .slice(0, 20)
+      .map((m) => ({ id: m.id, created_at: new Date().toISOString(), ai_provider: m.ai_provider ?? null, content: m.content }))
+    return Promise.resolve({ rows })
+  }
+
+  // --- adminAudit.ts ---
+  if (has(text, 'INSERT INTO admin_audit_logs')) {
+    const [actorEmail, action, target, result] = values
+    state.adminAuditLogs.push({
+      id: state.nextAdminAuditLogId++,
+      actor_email: actorEmail,
+      action,
+      target: target ?? null,
+      result,
+      created_at: new Date().toISOString(),
+    })
     return Promise.resolve({ rows: [] })
   }
 

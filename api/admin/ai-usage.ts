@@ -1,6 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { ensureConversationsTables, sql } from '../_lib/db'
 import { getSessionUser } from '../_lib/auth'
+import { logAdminAction } from '../_lib/adminAudit'
+import { clientIp, recordHit, tooManyRecentHits } from '../_lib/rateLimit'
 
 // Same admin check as api/admin/stats.ts — kept as a separate copy rather
 // than a shared import so this endpoint doesn't create a dependency between
@@ -63,7 +65,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return
   }
 
+  const ip = clientIp(req)
+  const rateLimitKey = `admin-ai-usage:${ip}`
+  if (await tooManyRecentHits(rateLimitKey, 30, 10 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해 주세요.' })
+    return
+  }
+  await recordHit(rateLimitKey)
+
   if (!isAdminEmail(session.email)) {
+    await logAdminAction(session.email, 'admin-ai-usage:view', 'denied')
     res.status(403).json({ error: '관리자만 접근할 수 있어요.' })
     return
   }
@@ -93,6 +104,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const agg = aggResult.rows[0]
     const successRate = agg.total > 0 ? Math.round((agg.success / agg.total) * 1000) / 10 : 0
 
+    await logAdminAction(session.email, 'admin-ai-usage:view', 'success')
     res.status(200).json({
       total: agg.total,
       success: agg.success,
@@ -109,6 +121,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     })
   } catch (err) {
     console.error('[api/admin/ai-usage] unexpected error', err)
+    await logAdminAction(session.email, 'admin-ai-usage:view', 'error')
     res.status(500).json({ error: 'AI 사용 현황을 불러오는 중 오류가 발생했어요.' })
   }
 }

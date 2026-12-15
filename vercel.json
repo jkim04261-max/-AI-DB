@@ -1,6 +1,17 @@
 {
   "framework": "vite",
   "routes": [
+    {
+      "src": "/(.*)",
+      "headers": {
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+        "Content-Security-Policy": "default-src 'self'; script-src 'self' https://js.tosspayments.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.tosspayments.com https://*.public.blob.vercel-storage.com; frame-src https://js.tosspayments.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+      },
+      "continue": true
+    },
     { "src": "/api/auth/request-password-reset", "dest": "/api/auth/password-reset?action=request" },
     { "src": "/api/auth/reset-password", "dest": "/api/auth/password-reset?action=reset" },
     { "src": "/api/auth/verify-email", "dest": "/api/auth/signup?action=verify-email" },
