@@ -8,6 +8,20 @@ import type { KnowledgeCategory } from '../data/knowledgeCategories'
 
 export type CompanionType = 'nuri' | 'duri'
 
+// 지시서(14번 필수 기능 — 최고성장 DB 기록 저장): toddler(8~9살)는
+// 모든 캐릭터의 출발점일 뿐 "달성"이 아니라서 제외한다 — 서버
+// (api/_lib/db.ts의 character_growth_milestones CHECK 제약)와 반드시
+// 같은 값 집합이어야 한다.
+export type GrowthMilestoneAgeTier = Exclude<AgeTier, 'toddler'>
+
+export interface GrowthMilestone {
+  ageTier: GrowthMilestoneAgeTier
+  profession: ProfessionId | null
+  customProfessionLabel: string | null
+  levelAtAchievement: number
+  achievedAt: string
+}
+
 export type VerificationStatus = 'appropriate' | 'needs_revision' | 'unverifiable'
 // PR #45 checkpoint 3: who/what produced a knowledge entry — the user typed
 // it in ('user_taught') or the character generated+self-graded it via
@@ -271,6 +285,10 @@ interface GrowthContextValue {
     companionType: CompanionType,
     options?: { limit?: number; offset?: number },
   ) => Promise<{ entries: KnowledgeEntry[]; total: number }>
+  // 지시서(14번 필수 기능 7번 "마이페이지 '내 AI' 카드와 캐릭터 상세
+  // 화면에 성장 이력과 최고 달성 기록을 읽기 전용으로 표시"): 조회
+  // 전용 — 저장/변경 기능은 없다(진화 시 서버가 자동으로 기록한다).
+  listGrowthMilestones: (companionType: CompanionType) => Promise<GrowthMilestone[]>
   listMessages: (
     companionType: CompanionType,
     options?: { limit?: number; offset?: number },
@@ -829,6 +847,30 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const listGrowthMilestones = useCallback(async (companionType: CompanionType) => {
+    const res = await fetch(`/api/character?action=growth-milestones&companionType=${companionType}`)
+    const data = (await res.json().catch(() => ({}))) as {
+      milestones?: {
+        age_tier: GrowthMilestoneAgeTier
+        profession: ProfessionId | null
+        custom_profession_label: string | null
+        level_at_achievement: number
+        achieved_at: string
+      }[]
+      error?: string
+    }
+    if (!res.ok) {
+      throw new Error(data.error || '성장 기록을 불러오는 중 오류가 발생했어요.')
+    }
+    return (data.milestones ?? []).map((row) => ({
+      ageTier: row.age_tier,
+      profession: row.profession,
+      customProfessionLabel: row.custom_profession_label,
+      levelAtAchievement: row.level_at_achievement,
+      achievedAt: row.achieved_at,
+    }))
+  }, [])
+
   // PR #45 checkpoint 3.6: the persistent conversation log — every line of
   // InteractionPanel's dialogue feed comes from here on mount, instead of
   // starting empty, so a refresh/re-login no longer loses the conversation.
@@ -1278,6 +1320,7 @@ export function GrowthProvider({ children }: { children: ReactNode }) {
         saveKnowledge,
         getMissionProgress,
         listKnowledge,
+        listGrowthMilestones,
         listMessages,
         getQuiz,
         submitQuiz,

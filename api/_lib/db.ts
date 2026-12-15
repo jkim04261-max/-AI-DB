@@ -655,6 +655,59 @@ export function ensureCharacterTables() {
   return characterTablesReady
 }
 
+let characterGrowthMilestonesTableReady: Promise<unknown> | null = null
+
+// 지시서(14번 필수 기능 — 최고성장 DB 기록 저장): 캐릭터가 10대·20대·
+// 30대·40대·50대·60대(명장) 연령대에 "처음" 도달한 순간을 영구히
+// 남기는 전용 테이블. 8~9살(toddler)은 모든 캐릭터의 출발점일 뿐
+// "성장 단계 달성"이 아니라서 CHECK 제약에서 아예 뺐다(지시서 1번
+// "기존 8~9세 기초 성장 단계와 충돌하지 않도록").
+//
+// character_id에도 ON DELETE CASCADE를 걸지만, 이 저장소에는 캐릭터를
+// 지우는 기능 자체가 없다(재시험/성장 초기화/"처음부터 다시 키우기"는
+// 모두 characters 행의 일부 컬럼만 바꿀 뿐 행을 지우지 않는다 —
+// api/character.ts의 handleResetCharacterProgress 참고) — 따라서
+// 이 CASCADE는 "미래에 캐릭터 삭제 기능이 생기면 그때도 고아 행이
+// 남지 않는다"는 안전장치일 뿐, 지금 당장 이 기록을 지우는 경로는
+// 회원 탈퇴(users 삭제, 개인정보처리방침에 따른 전체 데이터 삭제)
+// 하나뿐이다(지시서 5번).
+//
+// UNIQUE(user_id, character_id, age_tier)가 지시서 4번 "동일한 달성
+// 이벤트의 중복 저장 방지"의 실제 장치다 — 같은 캐릭터가 같은 티어를
+// 두 번 달성할 일은 구조적으로 없지만(mission_unlocked_tier는 앞으로만
+// 움직인다), 재시도·동시 요청 등 어떤 경로로 INSERT가 두 번 와도 이
+// 제약이 두 번째를 막는다(실제 사용은 INSERT ... ON CONFLICT DO
+// NOTHING, api/_lib/characterMissions.ts의 maybeEvolveAgeTier 참고).
+export function ensureCharacterGrowthMilestonesTable() {
+  if (!characterGrowthMilestonesTableReady) {
+    characterGrowthMilestonesTableReady = (async () => {
+      await ensureCharacterTables()
+      await sql`
+        CREATE TABLE IF NOT EXISTS character_growth_milestones (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+          companion_type TEXT NOT NULL CHECK (companion_type IN ('nuri', 'duri')),
+          age_tier TEXT NOT NULL CHECK (age_tier IN ('teen', 'junior_20s', 'career_30s', 'veteran_40s', 'master_50s', 'master_60s')),
+          profession TEXT,
+          custom_profession_label TEXT,
+          level_at_achievement INTEGER NOT NULL,
+          achieved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          UNIQUE (user_id, character_id, age_tier)
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS character_growth_milestones_user_character_idx
+          ON character_growth_milestones (user_id, character_id)
+      `
+    })().catch((err) => {
+      characterGrowthMilestonesTableReady = null
+      throw err
+    })
+  }
+  return characterGrowthMilestonesTableReady
+}
+
 let knowledgeTableReady: Promise<unknown> | null = null
 
 // One row per *confirmed* (user-approved, Gemini-verified as 'appropriate')
@@ -1245,6 +1298,20 @@ export interface CharacterRow {
   building_region_id: string | null
   workplace_label: string | null
   created_at: string
+}
+
+export type GrowthMilestoneAgeTier = Exclude<AgeTierValue, 'toddler'>
+
+export interface CharacterGrowthMilestoneRow {
+  id: number
+  user_id: number
+  character_id: number
+  companion_type: 'nuri' | 'duri'
+  age_tier: GrowthMilestoneAgeTier
+  profession: ProfessionId | null
+  custom_profession_label: string | null
+  level_at_achievement: number
+  achieved_at: string
 }
 
 export interface KnowledgeEntryRow {

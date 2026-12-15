@@ -4,10 +4,12 @@ import {
   ensureKnowledgeTable,
   ensureCharacterMessagesTable,
   ensureGrowthTables,
+  ensureCharacterGrowthMilestonesTable,
   sql,
   type CharacterRow,
   type KnowledgeEntryRow,
   type CharacterMessageRow,
+  type CharacterGrowthMilestoneRow,
 } from './_lib/db'
 import { getSessionUser, requireVerifiedEmail } from './_lib/auth'
 import {
@@ -66,6 +68,7 @@ import {
   MISSIONS_REQUIRED_PER_TYPE_BY_TIER,
   FINAL_EXAM_QUESTION_COUNT_BY_TIER,
   nextAgeTier,
+  AGE_TIER_ORDER,
 } from './_lib/characterAge'
 import { effectiveAgeTier, getMissionProgress, maybeEvolveAgeTier } from './_lib/characterMissions'
 
@@ -278,6 +281,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     if (action === 'missions') {
       await handleGetMissions(req, res, session.sub)
+      return
+    }
+    if (action === 'growth-milestones') {
+      await handleListGrowthMilestones(req, res, session.sub)
       return
     }
     await handleGet(res, session.sub)
@@ -1237,7 +1244,7 @@ async function handleSaveKnowledge(req: VercelRequest, res: VercelResponse, user
     // PR #63: "지식 적합 저장 개수가 쌓이면 조기 진화"하던 예전 로직을
     // 대체한다 — 이번 저장 덕분에 레벨 조건(필요하다면)과 6미션 조건을
     // 둘 다 만족했는지 확인하고, 만족하면 다음 연령대로 진화시킨다.
-    const evolveResult = await maybeEvolveAgeTier(userId, character.id, expResult.newLevel, character.mission_unlocked_tier, character.final_exam_passed, character.reset_at)
+    const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.companion_type, expResult.newLevel, character.mission_unlocked_tier, character.final_exam_passed, character.reset_at)
 
     // PR #65: 지식이 실제로 완성 저장된 성공 신호 — 집중력을 소폭 올린다.
     const focusPercent = await adjustFocusPercent(userId, character.id, FOCUS_UP_ON_SAVE)
@@ -1276,6 +1283,37 @@ async function handleSaveKnowledge(req: VercelRequest, res: VercelResponse, user
   } catch (err) {
     console.error('[api/character] unexpected error on save-knowledge', err)
     res.status(500).json({ error: '학습 기록을 저장하는 중 오류가 발생했어요.' })
+  }
+}
+
+// 지시서(14번 필수 기능 6번 "기록 조회 API는 반드시 본인 인증 및
+// 회원별 접근권한을 확인"): findOwnCharacter 자체가 WHERE user_id =
+// userId AND companion_type = ...로 조회하므로, 다른 회원의 캐릭터
+// 종류를 넣어도 애초에 character가 null이 되어 404로 끝난다 — 이
+// 테이블을 직접 SELECT하는 쿼리도 character_id/user_id 둘 다로 한 번
+// 더 좁혀 다른 회원의 행이 섞일 여지를 없앤다(아래 handleListKnowledge
+// 와 같은 이중 스코프 원칙).
+async function handleListGrowthMilestones(req: VercelRequest, res: VercelResponse, userId: number) {
+  const companionType = req.query.companionType
+
+  try {
+    await ensureCharacterGrowthMilestonesTable()
+
+    const character = await findOwnCharacter(userId, companionType)
+    if (!character) {
+      res.status(404).json({ error: '캐릭터를 찾을 수 없어요.' })
+      return
+    }
+
+    const result = await sql<CharacterGrowthMilestoneRow>`
+      SELECT * FROM character_growth_milestones
+      WHERE user_id = ${userId} AND character_id = ${character.id}
+    `
+    const milestones = result.rows.sort((a, b) => AGE_TIER_ORDER.indexOf(a.age_tier) - AGE_TIER_ORDER.indexOf(b.age_tier))
+    res.status(200).json({ milestones })
+  } catch (err) {
+    console.error('[api/character] unexpected error on growth-milestones', err)
+    res.status(500).json({ error: '성장 기록을 불러오는 중 오류가 발생했어요.' })
   }
 }
 
@@ -1488,7 +1526,7 @@ async function handleSubmitQuiz(req: VercelRequest, res: VercelResponse, userId:
 
     // PR #63: 퀴즈 XP만으로도(6미션은 이미 끝났는데 레벨만 모자랐던 경우)
     // 진화 조건을 채울 수 있다 — save-knowledge와 같은 공통 판정을 쓴다.
-    const evolveResult = await maybeEvolveAgeTier(userId, character.id, expResult.newLevel, character.mission_unlocked_tier, character.final_exam_passed, character.reset_at)
+    const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.companion_type, expResult.newLevel, character.mission_unlocked_tier, character.final_exam_passed, character.reset_at)
 
     const message = buildQuizResultMessage(correct, question.explanation, expAwarded, expResult.leveledUp, expResult.newLevel, evolveResult.newAgeTierStageLabel)
 
@@ -1720,7 +1758,7 @@ async function handleSubmitObjectiveQuiz(req: VercelRequest, res: VercelResponse
       runningExp = gain.exp
       anyLeveledUp = anyLeveledUp || gain.leveledUp
     }
-    const evolveResult = await maybeEvolveAgeTier(userId, character.id, runningLevel, character.mission_unlocked_tier, character.final_exam_passed, character.reset_at)
+    const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.companion_type, runningLevel, character.mission_unlocked_tier, character.final_exam_passed, character.reset_at)
     let focusPercent = character.focus_percent
     for (let i = 0; i < resolvedQuestions.length; i++) {
       focusPercent = await adjustFocusPercent(userId, character.id, FOCUS_UP_ON_SAVE)
@@ -2012,7 +2050,7 @@ async function handleSubmitFinalExam(req: VercelRequest, res: VercelResponse, us
       // (지시서: "60대 최종 시험 합격 후 명장AI 완성").
       const isMasterExam = !nextAgeTier(tier)
       if (isMasterExam) {
-        const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.level, character.mission_unlocked_tier, true, character.reset_at)
+        const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.companion_type, character.level, character.mission_unlocked_tier, true, character.reset_at)
         // 지시서(60대 최종 시험 합격 시 기존 전문가·명장·명예 인증
         // 시스템과 연동): 이 저장소에는 별도의 "전문가 인증/명예" DB·
         // 배지 시스템이 없다 — 가장 가까운 기존 개념인
@@ -2147,6 +2185,7 @@ async function handleConfirmEvolution(req: VercelRequest, res: VercelResponse, u
     const evolveResult = await maybeEvolveAgeTier(
       userId,
       character.id,
+      character.companion_type,
       character.level,
       character.mission_unlocked_tier,
       character.final_exam_passed,
@@ -2584,7 +2623,7 @@ async function handleSubmitExam(req: VercelRequest, res: VercelResponse, userId:
     `
 
     // PR #63: 시험 XP도 퀴즈와 같은 이유로 진화 판정을 공유한다.
-    const evolveResult = await maybeEvolveAgeTier(userId, character.id, expResult.newLevel, character.mission_unlocked_tier, character.final_exam_passed, character.reset_at)
+    const evolveResult = await maybeEvolveAgeTier(userId, character.id, character.companion_type, expResult.newLevel, character.mission_unlocked_tier, character.final_exam_passed, character.reset_at)
 
     const message = buildExamResultMessage(passed, score, total, expAwarded, expResult.leveledUp, expResult.newLevel, evolveResult.newAgeTierStageLabel)
 
