@@ -51,6 +51,8 @@ const state = {
   aiUsageBudgetLedger: new Map(), // period -> spent_usd
   aiUsageBudgetBlocks: [], // { id, user_id, feature, created_at }
   nextAiUsageBudgetBlockId: 1,
+  blobDeletionEvents: [], // { id, trigger, attempted_count, deleted_count, skipped_untrusted_count, failed, created_at }
+  nextBlobDeletionEventId: 1,
   quizFirsts: new Set(), // `${characterId}|${questionId}`
   examFirsts: new Set(), // `${characterId}|${profession}`
   nextKnowledgeEntryId: 1,
@@ -138,6 +140,8 @@ function reset() {
   state.aiUsageBudgetLedger = new Map()
   state.aiUsageBudgetBlocks = []
   state.nextAiUsageBudgetBlockId = 1
+  state.blobDeletionEvents = []
+  state.nextBlobDeletionEventId = 1
   state.quizFirsts.clear()
   state.examFirsts.clear()
   state.nextKnowledgeEntryId = 1
@@ -681,6 +685,24 @@ function sql(strings, ...values) {
   }
   if (has(text, 'SELECT id, user_id, feature, created_at FROM ai_usage_budget_blocks')) {
     return Promise.resolve({ rows: state.aiUsageBudgetBlocks.slice(0, 20) })
+  }
+
+  // --- blobAudit.ts ---
+  if (has(text, 'INSERT INTO blob_deletion_events')) {
+    const [trigger, attemptedCount, deletedCount, skippedUntrustedCount, failed] = values
+    state.blobDeletionEvents.push({
+      id: state.nextBlobDeletionEventId++,
+      trigger,
+      attempted_count: attemptedCount,
+      deleted_count: deletedCount,
+      skipped_untrusted_count: skippedUntrustedCount,
+      failed,
+      created_at: new Date().toISOString(),
+    })
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'SELECT id, trigger, attempted_count, deleted_count, skipped_untrusted_count, failed, created_at')) {
+    return Promise.resolve({ rows: state.blobDeletionEvents.slice(0, 20) })
   }
   if (has(text, 'INSERT INTO ai_usage_events')) {
     const [userId, feature, model, inputTokens, outputTokens, totalTokens, costUsd] = values
