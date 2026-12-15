@@ -42,6 +42,8 @@ const state = {
   nextCharacterMessageId: 1,
   examAttempts: [], // { id, user_id, character_id, kind, profession, question_id, score, passed, exp_awarded }
   nextExamAttemptId: 1,
+  characterGrowthMilestones: [], // { id, user_id, character_id, companion_type, age_tier, profession, custom_profession_label, level_at_achievement, achieved_at }
+  nextCharacterGrowthMilestoneId: 1,
   quizFirsts: new Set(), // `${characterId}|${questionId}`
   examFirsts: new Set(), // `${characterId}|${profession}`
   nextKnowledgeEntryId: 1,
@@ -120,6 +122,8 @@ function reset() {
   state.nextCharacterMessageId = 1
   state.examAttempts = []
   state.nextExamAttemptId = 1
+  state.characterGrowthMilestones = []
+  state.nextCharacterGrowthMilestoneId = 1
   state.quizFirsts.clear()
   state.examFirsts.clear()
   state.nextKnowledgeEntryId = 1
@@ -738,6 +742,47 @@ function sql(strings, ...values) {
   // completely different bound params. Same statement shape covers both
   // "hold at the current tier" (level outran missions) and "advance to the
   // next tier" (both conditions met) — only the bound value differs. ---
+  // --- api/_lib/characterMissions.ts: maybeEvolveAgeTier's "advance"
+  // UPDATE, now combined with an INSERT INTO character_growth_milestones
+  // in a single WITH CTE statement(14번 필수 기능 — 최고성장 DB 기록
+  // 저장). 더 구체적인 이 매처를 아래 일반 매처보다 먼저 둬야 한다 —
+  // 둘 다 'UPDATE characters'/'SET mission_unlocked_tier ='를 포함하기
+  // 때문. 템플릿 리터럴에 등장하는 순서 그대로 ${next}(UPDATE SET),
+  // ${characterId}, ${userId}(WHERE 절), 그 다음 SELECT 목록의
+  // ${userId}, ${characterId}, ${companionType}, ${next}가 이어진다.
+  if (has(text, 'WITH evolved AS', 'INSERT INTO character_growth_milestones')) {
+    const [tier, characterId, userId, , , companionType] = values
+    const row = state.characters.find((c) => c.id === characterId && c.user_id === userId)
+    if (row) {
+      row.mission_unlocked_tier = tier
+      row.final_exam_attempts = 0
+      row.final_exam_passed = false
+      const alreadyRecorded = state.characterGrowthMilestones.some(
+        (m) => m.user_id === userId && m.character_id === characterId && m.age_tier === tier,
+      )
+      if (!alreadyRecorded) {
+        state.characterGrowthMilestones.push({
+          id: state.nextCharacterGrowthMilestoneId++,
+          user_id: userId,
+          character_id: characterId,
+          companion_type: companionType,
+          age_tier: tier,
+          profession: row.profession ?? null,
+          custom_profession_label: row.custom_profession_label ?? null,
+          level_at_achievement: row.level,
+          achieved_at: new Date().toISOString(),
+        })
+      }
+    }
+    return Promise.resolve({ rows: [] })
+  }
+
+  if (has(text, 'SELECT * FROM character_growth_milestones WHERE user_id =')) {
+    const [userId, characterId] = values
+    const rows = state.characterGrowthMilestones.filter((m) => m.user_id === userId && m.character_id === characterId)
+    return Promise.resolve({ rows })
+  }
+
   if (has(text, 'UPDATE characters', 'SET mission_unlocked_tier =')) {
     const [tier, characterId, userId] = values
     const row = state.characters.find((c) => c.id === characterId && c.user_id === userId)

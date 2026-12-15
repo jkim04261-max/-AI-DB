@@ -1,12 +1,48 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { User, Crown, LogOut, LogIn, UserPlus, MessageSquare, Trash2, Sprout } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useChats } from '../context/ChatContext'
-import { useGrowth } from '../context/GrowthContext'
+import { useGrowth, type CompanionType } from '../context/GrowthContext'
 import { useComingSoonNotice } from '../lib/comingSoon'
 import ComingSoonToast from '../components/ComingSoonToast'
 import { PROFESSION_LABEL } from '../data/characterProfessions'
+import { AGE_TIER_LABEL, AGE_TIER_STAGE_LABEL } from '../data/characterAge'
+
+// 지시서(14번 필수 기능 7번 "마이페이지 '내 AI' 카드에 ... 최고 달성
+// 기록을 읽기 전용으로 표시"): 달성 기록이 여러 개면 가장 높은 단계만
+// 한 줄로 보여준다(캐릭터 카드 하나당 공간이 좁아서) — 목록 전체는
+// 캐릭터 상세 화면(RecordsPanel)에서 본다. 기록이 아직 없으면(=아직
+// 10대도 못 됐으면) 아무것도 표시하지 않는다(거짓 정보 없음).
+function CharacterMilestoneSummary({ companionType }: { companionType: CompanionType }) {
+  const { listGrowthMilestones } = useGrowth()
+  const [highest, setHighest] = useState<{ ageTier: string; achievedAt: string } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    listGrowthMilestones(companionType)
+      .then((milestones) => {
+        if (cancelled || milestones.length === 0) return
+        const latest = milestones[milestones.length - 1]
+        setHighest({ ageTier: latest.ageTier, achievedAt: latest.achievedAt })
+      })
+      .catch(() => {
+        // 부가 정보라 실패해도 카드 자체는 그대로 보여준다.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [companionType, listGrowthMilestones])
+
+  if (!highest) return null
+  const ageTierLabel = AGE_TIER_LABEL[highest.ageTier as keyof typeof AGE_TIER_LABEL]
+  const stageLabel = AGE_TIER_STAGE_LABEL[highest.ageTier as keyof typeof AGE_TIER_STAGE_LABEL]
+  return (
+    <p className="text-[11px] text-amber-600">
+      최고성장: {ageTierLabel}({stageLabel}) 달성 · {new Date(highest.achievedAt).toLocaleDateString('ko-KR')}
+    </p>
+  )
+}
 
 const COMPANION_LABEL = { nuri: '누리', duri: '두리' } as const
 const STAGE_LABEL = { child: '어린이', adult: '성인' } as const
@@ -279,6 +315,7 @@ export default function MyPage() {
                         : PROFESSION_LABEL[character.profession]
                       : '직업 미선택'}
                   </p>
+                  <CharacterMilestoneSummary companionType={character.companionType} />
                 </div>
               </div>
             ))}

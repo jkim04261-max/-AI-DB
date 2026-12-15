@@ -486,6 +486,12 @@ test('the My Page "내 AI" section reflects the signed-in user\'s characters', a
       }),
     })
   })
+  // 지시서(14번 필수 기능 — 최고성장 DB 기록 저장): 마이페이지 "내 AI"
+  // 카드가 캐릭터마다 성장 기록도 함께 조회한다 — 이 테스트는 그 기록
+  // 자체를 검증하지 않으므로 빈 목록이면 충분하다.
+  await page.route('**/api/character?action=growth-milestones**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ milestones: [] }) })
+  })
 
   await page.goto('/mypage')
 

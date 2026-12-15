@@ -1,4 +1,4 @@
-import { sql, type CharacterRow } from './db'
+import { sql, ensureCharacterGrowthMilestonesTable, type CharacterRow } from './db'
 import {
   type AgeTier,
   type MissionType,
@@ -154,11 +154,14 @@ export interface EvolveResult {
 export async function maybeEvolveAgeTier(
   userId: number,
   characterId: number,
+  companionType: string,
   level: number,
   pinnedTier: AgeTier | null,
   finalExamPassed: boolean,
   resetAt: string | null = null,
 ): Promise<EvolveResult> {
+  await ensureCharacterGrowthMilestonesTable()
+
   let tier = pinnedTier
   if (tier === null) {
     tier = ageTierForLevel(level)
@@ -190,9 +193,24 @@ export async function maybeEvolveAgeTier(
     const progress = await getMissionProgress(userId, characterId, tier, resetAt)
     if (!progress.allConfirmed) break
     if (!examPassedForCurrentTier) break
+    // 지시서(14번 필수 기능 4번 "명장 AI 최종 합격 시에는 기존 시험
+    // 합격 처리와 동일한 트랜잭션으로 최초 달성 기록을 저장"): 사실
+    // master_60s뿐 아니라 teen~master_60s 모든 전환이 이 자리 하나를
+    // 지나므로, 모든 전환에 대해 "진화 UPDATE"와 "최초 달성 기록
+    // INSERT"를 하나의 CTE 문으로 묶어 원자적으로 처리한다 — Postgres가
+    // 이 전체를 한 문장(암묵적 트랜잭션)으로 실행하므로 둘 중 하나만
+    // 성공하는 절반짜리 상태가 생기지 않는다. ON CONFLICT DO NOTHING이
+    // UNIQUE(user_id, character_id, age_tier) 제약과 맞물려 중복 저장을
+    // 막는다(db.ts의 ensureCharacterGrowthMilestonesTable 주석 참고).
     await sql`
-      UPDATE characters SET mission_unlocked_tier = ${next}, final_exam_attempts = 0, final_exam_passed = false
-      WHERE id = ${characterId} AND user_id = ${userId}
+      WITH evolved AS (
+        UPDATE characters SET mission_unlocked_tier = ${next}, final_exam_attempts = 0, final_exam_passed = false
+        WHERE id = ${characterId} AND user_id = ${userId}
+        RETURNING profession, custom_profession_label, level
+      )
+      INSERT INTO character_growth_milestones (user_id, character_id, companion_type, age_tier, profession, custom_profession_label, level_at_achievement)
+      SELECT ${userId}, ${characterId}, ${companionType}, ${next}, profession, custom_profession_label, level FROM evolved
+      ON CONFLICT (user_id, character_id, age_tier) DO NOTHING
     `
     tier = next
     evolved = true

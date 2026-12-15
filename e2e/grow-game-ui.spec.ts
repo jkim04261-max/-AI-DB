@@ -44,6 +44,7 @@ async function mockCharacterApi(
     onQuizSubmit?: (route: Route) => Promise<void>
     onUsage?: (route: Route) => Promise<void>
     onSetProfession?: (route: Route) => Promise<void>
+    onGrowthMilestones?: (route: Route) => Promise<void>
   },
 ) {
   await page.route('**/api/character**', async (route) => {
@@ -117,6 +118,17 @@ async function mockCharacterApi(
     }
     if (method === 'POST' && action === 'quiz-submit' && options.onQuizSubmit) {
       await options.onQuizSubmit(route)
+      return
+    }
+    // 지시서(14번 필수 기능 — 최고성장 DB 기록 저장): RecordsPanel이
+    // "성장 보기"를 열 때마다 함께 조회한다 — 이 진화를 다루지 않는
+    // 기존 테스트들은 빈 목록이면 충분하다.
+    if (method === 'GET' && action === 'growth-milestones') {
+      if (options.onGrowthMilestones) {
+        await options.onGrowthMilestones(route)
+        return
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ milestones: [] }) })
       return
     }
     if (method === 'GET' && !action) {
@@ -224,6 +236,43 @@ test('"성장 보기" shows level/XP, profession, exam status and the learning r
   await expect(dialog.getByText('40/100', { exact: false })).toBeVisible()
   await expect(dialog.getByText('자격시험 합격', { exact: false })).toBeVisible()
   await expect(dialog.getByText('복식호흡')).toBeVisible()
+})
+
+test('"성장 보기"에 최고성장 기록(달성한 연령대·레벨·직업·날짜)이 읽기 전용으로 표시된다', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await mockEmptyConversations(page)
+  await mockCharacterApi(page, {
+    characters: [NURI_SINGER],
+    onExam: async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ questions: [], alreadyPassed: true }) })
+    },
+    onGrowthMilestones: async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          milestones: [
+            {
+              age_tier: 'teen',
+              profession: 'singer',
+              custom_profession_label: null,
+              level_at_achievement: 8,
+              achieved_at: '2026-03-01T00:00:00.000Z',
+            },
+          ],
+        }),
+      })
+    },
+  })
+
+  await page.goto('/grow')
+  await page.getByRole('button', { name: '성장 보기' }).click()
+
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('최고성장 기록')).toBeVisible()
+  await expect(dialog.getByText('10대 (청소년) 달성')).toBeVisible()
+  await expect(dialog.getByText('Lv.8', { exact: false })).toBeVisible()
 })
 
 test('"앨범·기록" is honest about the missing photo album and reuses the real learning record instead of faking one', async ({ page }) => {
