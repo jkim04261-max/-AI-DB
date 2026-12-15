@@ -13,6 +13,7 @@ import {
   getGeminiReply,
   type GeminiImageAttachment,
 } from '../_lib/gemini'
+import { AiBudgetExceededError } from '../_lib/aiUsage'
 import {
   DAILY_QUESTION_LIMIT,
   ensureDailyUsageTable,
@@ -152,6 +153,9 @@ async function fetchImageAttachments(
 // fetch failing) is unexpected, so fall back to a generic message instead
 // of risking a raw/English error reaching the chat UI.
 function resolveGeminiFailureMessage(err: unknown): string {
+  if (err instanceof AiBudgetExceededError) {
+    return err.message
+  }
   if (err instanceof GeminiConfigError) {
     console.error('[api/conversations/[id]] GEMINI_API_KEY is not configured')
     return '서버에 GEMINI_API_KEY가 설정되지 않았어요.'
@@ -484,7 +488,7 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
     let isError = false
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
-      replyText = await getGeminiReply(messageText, history, imageAttachments)
+      replyText = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' })
     } catch (err) {
       isError = true
       replyText = resolveGeminiFailureMessage(err)
@@ -603,7 +607,7 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
     let isError = false
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
-      replyText = await getGeminiReply(userMessage.content, history, imageAttachments)
+      replyText = await getGeminiReply(userMessage.content, history, imageAttachments, { userId, feature: 'chat' })
     } catch (err) {
       isError = true
       replyText = resolveGeminiFailureMessage(err)

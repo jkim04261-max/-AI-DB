@@ -46,6 +46,11 @@ const state = {
   nextCharacterGrowthMilestoneId: 1,
   adminAuditLogs: [], // { id, actor_email, action, target, result, created_at }
   nextAdminAuditLogId: 1,
+  aiUsageEvents: [], // { id, user_id, feature, model, input_tokens, output_tokens, total_tokens, estimated_cost_usd, created_at }
+  nextAiUsageEventId: 1,
+  aiUsageBudgetLedger: new Map(), // period -> spent_usd
+  aiUsageBudgetBlocks: [], // { id, user_id, feature, created_at }
+  nextAiUsageBudgetBlockId: 1,
   quizFirsts: new Set(), // `${characterId}|${questionId}`
   examFirsts: new Set(), // `${characterId}|${profession}`
   nextKnowledgeEntryId: 1,
@@ -128,6 +133,11 @@ function reset() {
   state.nextCharacterGrowthMilestoneId = 1
   state.adminAuditLogs = []
   state.nextAdminAuditLogId = 1
+  state.aiUsageEvents = []
+  state.nextAiUsageEventId = 1
+  state.aiUsageBudgetLedger = new Map()
+  state.aiUsageBudgetBlocks = []
+  state.nextAiUsageBudgetBlockId = 1
   state.quizFirsts.clear()
   state.examFirsts.clear()
   state.nextKnowledgeEntryId = 1
@@ -640,6 +650,73 @@ function sql(strings, ...values) {
       created_at: new Date().toISOString(),
     })
     return Promise.resolve({ rows: [] })
+  }
+
+  // --- aiUsage.ts ---
+  if (has(text, 'INSERT INTO ai_usage_budget_ledger')) {
+    const [period, reserve] = values
+    const current = state.aiUsageBudgetLedger.get(period) ?? 0
+    const budget = values[4]
+    if (current + reserve <= budget) {
+      state.aiUsageBudgetLedger.set(period, current + reserve)
+      return Promise.resolve({ rows: [{ spent_usd: state.aiUsageBudgetLedger.get(period) }] })
+    }
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'UPDATE ai_usage_budget_ledger', 'GREATEST')) {
+    const [deltaUsd, period] = values
+    const current = state.aiUsageBudgetLedger.get(period) ?? 0
+    state.aiUsageBudgetLedger.set(period, Math.max(0, current + deltaUsd))
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'SELECT spent_usd FROM ai_usage_budget_ledger')) {
+    const [period] = values
+    const spent = state.aiUsageBudgetLedger.get(period)
+    return Promise.resolve({ rows: spent === undefined ? [] : [{ spent_usd: spent }] })
+  }
+  if (has(text, 'INSERT INTO ai_usage_budget_blocks')) {
+    const [userId, feature] = values
+    state.aiUsageBudgetBlocks.push({ id: state.nextAiUsageBudgetBlockId++, user_id: userId, feature, created_at: new Date().toISOString() })
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'SELECT id, user_id, feature, created_at FROM ai_usage_budget_blocks')) {
+    return Promise.resolve({ rows: state.aiUsageBudgetBlocks.slice(0, 20) })
+  }
+  if (has(text, 'INSERT INTO ai_usage_events')) {
+    const [userId, feature, model, inputTokens, outputTokens, totalTokens, costUsd] = values
+    state.aiUsageEvents.push({
+      id: state.nextAiUsageEventId++,
+      user_id: userId,
+      feature,
+      model,
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      total_tokens: totalTokens,
+      estimated_cost_usd: costUsd,
+      created_at: new Date().toISOString(),
+    })
+    return Promise.resolve({ rows: [] })
+  }
+  if (has(text, 'SUM(total_tokens)', 'FROM ai_usage_events', "date_trunc('day'")) {
+    const totalTokens = state.aiUsageEvents.reduce((a, e) => a + e.total_tokens, 0)
+    const cost = state.aiUsageEvents.reduce((a, e) => a + e.estimated_cost_usd, 0)
+    return Promise.resolve({ rows: [{ total_tokens: totalTokens, estimated_cost_usd: cost, call_count: state.aiUsageEvents.length }] })
+  }
+  if (has(text, 'SUM(total_tokens)', 'FROM ai_usage_events', "date_trunc('month'") && !has(text, 'GROUP BY')) {
+    const totalTokens = state.aiUsageEvents.reduce((a, e) => a + e.total_tokens, 0)
+    const cost = state.aiUsageEvents.reduce((a, e) => a + e.estimated_cost_usd, 0)
+    return Promise.resolve({ rows: [{ total_tokens: totalTokens, estimated_cost_usd: cost, call_count: state.aiUsageEvents.length }] })
+  }
+  if (has(text, 'SELECT model', 'SUM(total_tokens)', 'GROUP BY model')) {
+    const byModel = new Map()
+    for (const e of state.aiUsageEvents) {
+      const row = byModel.get(e.model) ?? { model: e.model, total_tokens: 0, estimated_cost_usd: 0, call_count: 0 }
+      row.total_tokens += e.total_tokens
+      row.estimated_cost_usd += e.estimated_cost_usd
+      row.call_count += 1
+      byModel.set(e.model, row)
+    }
+    return Promise.resolve({ rows: Array.from(byModel.values()).sort((a, b) => b.estimated_cost_usd - a.estimated_cost_usd) })
   }
 
   if (has(text, 'UPDATE users SET password_hash')) {
