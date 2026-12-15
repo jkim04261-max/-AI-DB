@@ -321,13 +321,13 @@ export default function BillingPage() {
           (가상용돈 결제)으로 안내만 한다 — 중복 제작 금지. */}
       <Link
         to="/grow"
-        className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
       >
-        <span className="flex items-center gap-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-          <Store size={18} />
-          의상·배경·성장 부스터는 AI 키우기 만능마켓에서
+        <span className="flex min-w-0 items-center gap-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
+          <Store size={18} className="shrink-0" />
+          <span className="min-w-0">의상·배경·성장 부스터는 AI 키우기 만능마켓에서</span>
         </span>
-        <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
+        <span className="shrink-0 rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
           만능마켓 가기
         </span>
       </Link>
@@ -409,7 +409,7 @@ export default function BillingPage() {
           value={receiptEmail}
           onChange={(e) => setReceiptEmail(e.target.value)}
           placeholder="영수증을 받을 이메일"
-          className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-500 dark:focus:ring-indigo-500/20"
+          className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-500 dark:focus:ring-indigo-500/20"
         />
         <button
           type="submit"
