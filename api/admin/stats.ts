@@ -3,6 +3,7 @@ import { ensureConversationsTables, sql } from '../_lib/db'
 import { getSessionUser } from '../_lib/auth'
 import { logAdminAction } from '../_lib/adminAudit'
 import { clientIp, recordHit, tooManyRecentHits } from '../_lib/rateLimit'
+import { listRecentBlobDeletionEvents } from '../_lib/blobAudit'
 
 // Comma-separated admin emails from a Vercel project env var — the only
 // place admin status is defined right now (no admin column/role exists in
@@ -52,11 +53,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     await ensureConversationsTables()
 
-    const [users, conversations, messages, attachments] = await Promise.all([
+    const [users, conversations, messages, attachments, recentBlobDeletions] = await Promise.all([
       sql<{ count: number }>`SELECT COUNT(*)::int AS count FROM users`,
       sql<{ count: number }>`SELECT COUNT(*)::int AS count FROM conversations`,
       sql<{ count: number }>`SELECT COUNT(*)::int AS count FROM messages`,
       sql<{ count: number }>`SELECT COUNT(*)::int AS count FROM message_attachments`,
+      listRecentBlobDeletionEvents(20),
     ])
 
     await logAdminAction(session.email, 'admin-stats:view', 'success')
@@ -65,6 +67,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       conversations: conversations.rows[0].count,
       messages: messages.rows[0].count,
       attachments: attachments.rows[0].count,
+      recentBlobDeletions,
     })
   } catch (err) {
     console.error('[api/admin/stats] unexpected error', err)

@@ -3,6 +3,7 @@ import { del } from '@vercel/blob'
 import { ensureConversationsTables, sql } from '../_lib/db'
 import { getSessionUser, buildClearedSessionCookie } from '../_lib/auth'
 import { deleteAccountWithRetention, AccountNotFoundError } from '../_lib/accountDeletion'
+import { isTrustedBlobUrl, recordBlobDeletionEvent } from '../_lib/blobAudit'
 
 // Permanently deletes the signed-in user's account and all of their data.
 // The caller's identity comes only from the session cookie (session.sub) —
@@ -50,12 +51,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // delete) is already gone at this point. Deleting the now-orphaned
     // Blob files is a best-effort cleanup on top of that — a Blob service
     // hiccup here shouldn't make account deletion appear to have failed.
-    const urls = attachmentRows.rows.map((r) => r.url)
-    if (urls.length > 0) {
+    const allUrls = attachmentRows.rows.map((r) => r.url)
+    // 지시서(첨부파일 손실 위험 개선 2번째 라운드 — "안전한 삭제
+    // 검증"): DB에 들어 있는 값을 그대로 del()에 넘기지 않고, 우리
+    // Blob 스토어 소유 URL인지 먼저 검증한다. 정상적인 적법한 탈퇴
+    // 요청이므로 신뢰되는 파일은 지연 없이 바로 지운다(휴지통 없음) —
+    // 다만 형식이 깨진/신뢰할 수 없는 URL은 조용히 삭제 시도하지 않고
+    // "건너뜀"으로 집계해 감사 로그에 남긴다.
+    const trustedUrls = allUrls.filter(isTrustedBlobUrl)
+    const skippedUntrustedCount = allUrls.length - trustedUrls.length
+    let deletedCount = 0
+    let deletionFailed = false
+    if (trustedUrls.length > 0) {
       try {
-        await del(urls, { token: process.env.NEW_READ_WRITE_TOKEN })
+        await del(trustedUrls, { token: process.env.NEW_READ_WRITE_TOKEN })
+        deletedCount = trustedUrls.length
       } catch (err) {
         console.error('[api/account/delete] failed to delete blob files', err)
+        deletionFailed = true
+      }
+    }
+    if (allUrls.length > 0) {
+      try {
+        await recordBlobDeletionEvent({
+          trigger: 'account_deletion',
+          attemptedCount: allUrls.length,
+          deletedCount,
+          skippedUntrustedCount,
+          failed: deletionFailed,
+        })
+      } catch (err) {
+        console.error('[api/account/delete] failed to record blob deletion audit log', err)
       }
     }
 
