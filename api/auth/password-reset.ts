@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs'
 import { ensurePasswordResetTable, sql } from '../_lib/db'
 import { isValidEmail } from '../_lib/auth'
 import { sendPasswordResetEmail, EmailConfigError, EmailSendError } from '../_lib/email'
+import { clientIp, recordHit, tooManyRecentHits } from '../_lib/rateLimit'
 
 // Single function behind two public URLs — see the `routes` entries in
 // vercel.json that rewrite /api/auth/request-password-reset and
@@ -47,6 +48,17 @@ async function handleRequestReset(req: VercelRequest, res: VercelResponse) {
     res.status(400).json({ error: '올바른 이메일 형식이 아니에요.' })
     return
   }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`password-reset-request:${ip}`, 10, 15 * 60 * 1000)) {
+    // 계정별 1분 쿨다운과 별개로, 같은 IP가 여러 계정의 이메일을 무작위로
+    // 시도하며 재설정 메일을 뿌리게 하는 것을 막는다. 응답은 항상 같은
+    // 성공 메시지와 구분되지 않게 유지해, 이 한도 자체도 계정 존재 여부를
+    // 추론하는 데 쓰이지 않도록 한다.
+    res.status(200).json({ message: GENERIC_MESSAGE })
+    return
+  }
+  await recordHit(`password-reset-request:${ip}`)
 
   try {
     await ensurePasswordResetTable()
@@ -137,6 +149,13 @@ async function handleResetPassword(req: VercelRequest, res: VercelResponse) {
     res.status(400).json({ error: '비밀번호는 8자 이상이어야 해요.' })
     return
   }
+
+  const ip = clientIp(req)
+  if (await tooManyRecentHits(`password-reset-confirm:${ip}`, 20, 15 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해 주세요.' })
+    return
+  }
+  await recordHit(`password-reset-confirm:${ip}`)
 
   try {
     await ensurePasswordResetTable()

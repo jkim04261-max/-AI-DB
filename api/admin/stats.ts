@@ -1,6 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { ensureConversationsTables, sql } from '../_lib/db'
 import { getSessionUser } from '../_lib/auth'
+import { logAdminAction } from '../_lib/adminAudit'
+import { clientIp, recordHit, tooManyRecentHits } from '../_lib/rateLimit'
 
 // Comma-separated admin emails from a Vercel project env var — the only
 // place admin status is defined right now (no admin column/role exists in
@@ -33,7 +35,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return
   }
 
+  const ip = clientIp(req)
+  const rateLimitKey = `admin-stats:${ip}`
+  if (await tooManyRecentHits(rateLimitKey, 30, 10 * 60 * 1000)) {
+    res.status(429).json({ error: '잠시 후 다시 시도해 주세요.' })
+    return
+  }
+  await recordHit(rateLimitKey)
+
   if (!isAdminEmail(session.email)) {
+    await logAdminAction(session.email, 'admin-stats:view', 'denied')
     res.status(403).json({ error: '관리자만 접근할 수 있어요.' })
     return
   }
@@ -48,6 +59,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       sql<{ count: number }>`SELECT COUNT(*)::int AS count FROM message_attachments`,
     ])
 
+    await logAdminAction(session.email, 'admin-stats:view', 'success')
     res.status(200).json({
       users: users.rows[0].count,
       conversations: conversations.rows[0].count,
@@ -56,6 +68,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     })
   } catch (err) {
     console.error('[api/admin/stats] unexpected error', err)
+    await logAdminAction(session.email, 'admin-stats:view', 'error')
     res.status(500).json({ error: '통계를 불러오는 중 오류가 발생했어요.' })
   }
 }

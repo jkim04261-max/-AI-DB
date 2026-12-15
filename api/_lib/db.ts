@@ -148,6 +148,45 @@ export function ensureAuthRateLimitTable() {
   return authRateLimitTableReady
 }
 
+let adminAuditLogTableReady: Promise<unknown> | null = null
+
+// 지시서(15번 필수 기능 — 관리자·백업·보안 2번 "관리자 활동에 대한
+// 감사 로그를 추가"): 작업 종류(action)·수행자(actor_email)·시각
+// (created_at)·대상(target, 조회 범위를 식별할 최소 정보만)·결과
+// (result)만 담는다. 비밀번호·토큰·세션 쿠키·요청 바디 전체 등 민감
+// 정보는 애초에 이 테이블 어디에도 컬럼이 없어 담을 수 없다 —
+// api/admin/stats.ts·api/admin/ai-usage.ts가 호출하는 logAdminAction
+// (아래 admin.ts)이 넘기는 몇 개 문자열 필드로 스키마 자체가 제한된다.
+// actor_email은 users(id)를 참조하지 않는다 — 관리자 여부가
+// ADMIN_EMAILS 환경변수 기준이라 DB의 특정 계정 존재와 무관하고,
+// 그 계정이 나중에 탈퇴해도 "누가 언제 무엇을 봤는지"라는 감사
+// 기록 자체는 독립적으로 남아야 한다(법적 요구사항은 아니지만 보안
+// 사고 조사 목적상 회원 탈퇴 CASCADE에 엮지 않는 편이 안전하다).
+export function ensureAdminAuditLogTable() {
+  if (!adminAuditLogTableReady) {
+    adminAuditLogTableReady = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS admin_audit_logs (
+          id SERIAL PRIMARY KEY,
+          actor_email TEXT NOT NULL,
+          action TEXT NOT NULL,
+          target TEXT,
+          result TEXT NOT NULL CHECK (result IN ('success', 'denied', 'error')),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `
+      await sql`
+        CREATE INDEX IF NOT EXISTS admin_audit_logs_created_at_idx
+          ON admin_audit_logs (created_at DESC)
+      `
+    })().catch((err) => {
+      adminAuditLogTableReady = null
+      throw err
+    })
+  }
+  return adminAuditLogTableReady
+}
+
 let userIdentitiesTableReady: Promise<unknown> | null = null
 
 // 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 6번
