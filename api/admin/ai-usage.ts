@@ -3,6 +3,7 @@ import { ensureConversationsTables, sql } from '../_lib/db'
 import { getSessionUser } from '../_lib/auth'
 import { logAdminAction } from '../_lib/adminAudit'
 import { clientIp, recordHit, tooManyRecentHits } from '../_lib/rateLimit'
+import { getAiCostSummary } from '../_lib/aiUsage'
 
 // Same admin check as api/admin/stats.ts — kept as a separate copy rather
 // than a shared import so this endpoint doesn't create a dependency between
@@ -82,7 +83,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     await ensureConversationsTables()
 
-    const [aggResult, errorsResult] = await Promise.all([
+    const [aggResult, errorsResult, costSummary] = await Promise.all([
       sql<AiMessageAggRow>`
         SELECT
           COUNT(*)::int AS total,
@@ -99,6 +100,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ORDER BY created_at DESC
         LIMIT ${RECENT_ERRORS_LIMIT}
       `,
+      getAiCostSummary(),
     ])
 
     const agg = aggResult.rows[0]
@@ -118,6 +120,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         kind: classifyErrorKind(row.content),
         message: row.content.slice(0, MAX_ERROR_MESSAGE_LENGTH),
       })),
+      tokenUsage: {
+        today: costSummary.today,
+        month: costSummary.month,
+        byModel: costSummary.byModel,
+      },
+      budget: costSummary.budget,
+      recentBudgetBlocks: costSummary.recentBlocks,
     })
   } catch (err) {
     console.error('[api/admin/ai-usage] unexpected error', err)

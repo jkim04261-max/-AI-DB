@@ -1,4 +1,5 @@
 import { AGE_TIER_LABEL, type AgeTier } from './characterAge'
+import { estimateCostUsd, perCallReserveUsd, recordAiUsageEvent, reserveBudget, settleBudget } from './aiUsage'
 
 // Overridable via env for whichever model the account currently has access
 // to. `gemini-2.5-flash-lite` (and the `gemini-flash-latest` alias, which
@@ -80,7 +81,21 @@ interface GeminiCallResult {
   data: {
     error?: { message?: string }
     candidates?: { content?: { parts?: { text?: string }[] } }[]
+    usageMetadata?: {
+      promptTokenCount?: number
+      candidatesTokenCount?: number
+      totalTokenCount?: number
+    }
   }
+}
+
+// 토큰 사용량·예산 집계를 기록할 대상 — userId가 없으면(세션 밖 호출이
+// 생길 경우를 대비) 기록을 건너뛴다. feature는 "chat"/"knowledge_verify"
+// 처럼 호출부가 붙이는 짧은 이름뿐, 대화 원문이나 질문 내용은 전혀
+// 포함하지 않는다.
+export interface GeminiUsageContext {
+  userId: number
+  feature: string
 }
 
 // Classifies a thrown fetch error so logs say *why* the call failed instead
@@ -116,9 +131,51 @@ interface GeminiCallOptions {
   // prose — chat (getGeminiReply) never does, so its response shape is
   // completely unaffected by this addition.
   generationConfig?: Record<string, unknown>
+  // 지시서(AI API 토큰 사용량 및 비용 통제): 넘기면 호출 전에 월간 예산을
+  // 원자적으로 예약하고(초과 시 Gemini를 호출하지 않고 바로 차단),
+  // 호출이 끝나면 실제 토큰·비용을 ai_usage_events에 기록한다.
+  usage?: GeminiUsageContext
 }
 
 async function callGeminiWithRetry(
+  apiKey: string,
+  contents: unknown,
+  timeoutMs: number,
+  options: GeminiCallOptions = {},
+): Promise<GeminiCallResult> {
+  if (!options.usage) {
+    return doCallGeminiWithRetry(apiKey, contents, timeoutMs, options)
+  }
+
+  const { userId, feature } = options.usage
+  const reservation = await reserveBudget(userId, feature)
+  let settled = false
+  try {
+    const result = await doCallGeminiWithRetry(apiKey, contents, timeoutMs, options)
+    const inputTokens = result.data?.usageMetadata?.promptTokenCount ?? 0
+    const outputTokens = result.data?.usageMetadata?.candidatesTokenCount ?? 0
+    const totalTokens = result.data?.usageMetadata?.totalTokenCount ?? inputTokens + outputTokens
+    const costUsd = estimateCostUsd(inputTokens, outputTokens)
+    // 실패 응답(4xx 등)은 Gemini가 실제로 토큰을 거의/전혀 소모하지
+    // 않았을 가능성이 높지만, 그래도 usageMetadata가 있으면(일부 429도
+    // 토큰을 보고하는 경우가 있음) 실제 값을 그대로 기록한다 — 과소
+    // 집계보다 과대 집계가 비용 안전장치 목적상 더 안전하다.
+    await recordAiUsageEvent({ userId, feature, model: GEMINI_MODEL, inputTokens, outputTokens, totalTokens, costUsd })
+    await settleBudget(reservation, costUsd - perCallReserveUsd())
+    settled = true
+    return result
+  } finally {
+    if (!settled) {
+      // Gemini 호출 자체가 끝까지 실패해 던져진 경우 — 실제 비용은
+      // 0이므로 예약해 둔 추정치를 그대로 환불한다.
+      await settleBudget(reservation, -perCallReserveUsd()).catch((err) => {
+        console.error('[ai-usage] failed to refund budget reservation after a failed Gemini call', err)
+      })
+    }
+  }
+}
+
+async function doCallGeminiWithRetry(
   apiKey: string,
   contents: unknown,
   timeoutMs: number,
@@ -220,6 +277,7 @@ export async function getGeminiReply(
   message: string,
   history: GeminiHistoryMessage[],
   attachments?: GeminiImageAttachment[],
+  usageContext?: GeminiUsageContext,
 ): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
@@ -247,7 +305,9 @@ export async function getGeminiReply(
   ]
 
   const timeoutMs = attachments && attachments.length > 0 ? IMAGE_REQUEST_TIMEOUT_MS : TEXT_REQUEST_TIMEOUT_MS
-  const { status, data } = await callGeminiWithRetry(apiKey, contents, timeoutMs)
+  const { status, data } = await callGeminiWithRetry(apiKey, contents, timeoutMs, {
+    usage: usageContext ? { userId: usageContext.userId, feature: usageContext.feature || 'chat' } : undefined,
+  })
 
   if (status < 200 || status >= 300) {
     // callGeminiWithRetry already logged this attempt's failure in detail
@@ -366,6 +426,7 @@ export async function verifyKnowledge(
   professionLabel: string,
   title: string,
   content: string,
+  usageContext?: GeminiUsageContext,
 ): Promise<KnowledgeVerificationResult> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
@@ -382,6 +443,7 @@ export async function verifyKnowledge(
   const { status, data } = await callGeminiWithRetry(apiKey, contents, KNOWLEDGE_VERIFICATION_TIMEOUT_MS, {
     systemInstruction: KNOWLEDGE_VERIFICATION_SYSTEM_INSTRUCTION,
     generationConfig: { responseMimeType: 'application/json' },
+    usage: usageContext ? { userId: usageContext.userId, feature: usageContext.feature || 'knowledge_verify' } : undefined,
   })
 
   if (status < 200 || status >= 300) {
@@ -547,6 +609,7 @@ export async function generateSelfStudyBatch(
   knownTitles: string[],
   ageTier: AgeTier,
   count: number,
+  usageContext?: GeminiUsageContext,
 ): Promise<SelfStudyResult[]> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
@@ -564,6 +627,7 @@ export async function generateSelfStudyBatch(
   const { status, data } = await callGeminiWithRetry(apiKey, contents, KNOWLEDGE_VERIFICATION_TIMEOUT_MS, {
     systemInstruction: selfStudyBatchSystemInstruction(professionLabel, ageTier, count),
     generationConfig: { responseMimeType: 'application/json' },
+    usage: usageContext ? { userId: usageContext.userId, feature: usageContext.feature || 'self_study' } : undefined,
   })
 
   if (status < 200 || status >= 300) {
@@ -711,6 +775,7 @@ export async function generateObjectiveQuizBatch(
   ageTier: AgeTier,
   questionCount: number,
   choiceCount: number,
+  usageContext?: GeminiUsageContext,
 ): Promise<GeneratedObjectiveQuizQuestion[]> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
@@ -728,6 +793,7 @@ export async function generateObjectiveQuizBatch(
   const { status, data } = await callGeminiWithRetry(apiKey, contents, KNOWLEDGE_VERIFICATION_TIMEOUT_MS, {
     systemInstruction: objectiveQuizBatchSystemInstruction(professionLabel, ageTier, templates, choiceCount),
     generationConfig: { responseMimeType: 'application/json' },
+    usage: usageContext ? { userId: usageContext.userId, feature: usageContext.feature || 'objective_quiz' } : undefined,
   })
 
   if (status < 200 || status >= 300) {
@@ -841,6 +907,7 @@ export async function generateFinalExamBatch(
   savedEntries: { title: string; content: string }[],
   questionCount: number,
   choiceCount: number,
+  usageContext?: GeminiUsageContext,
 ): Promise<GeneratedFinalExamQuestion[]> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
@@ -857,6 +924,7 @@ export async function generateFinalExamBatch(
   const { status, data } = await callGeminiWithRetry(apiKey, contents, KNOWLEDGE_VERIFICATION_TIMEOUT_MS, {
     systemInstruction: finalExamBatchSystemInstruction(professionLabel, ageTier, savedEntries, questionCount, choiceCount),
     generationConfig: { responseMimeType: 'application/json' },
+    usage: usageContext ? { userId: usageContext.userId, feature: usageContext.feature || 'final_exam' } : undefined,
   })
 
   if (status < 200 || status >= 300) {

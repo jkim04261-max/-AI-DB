@@ -21,6 +21,7 @@ import {
   generateFinalExamBatch,
   type KnowledgeVerificationResult,
 } from './_lib/gemini'
+import { AiBudgetExceededError } from './_lib/aiUsage'
 import { DAILY_TEACH_LIMIT, reserveTeach, refundTeach, peekTeachUsage } from './_lib/knowledgeLimit'
 import { DAILY_STUDY_LIMIT, reserveStudy, refundStudy, peekStudyUsage } from './_lib/studyLimit'
 import {
@@ -595,6 +596,9 @@ async function handlePatch(req: VercelRequest, res: VercelResponse, userId: numb
 // message, anything else is unexpected and gets a generic one instead of a
 // raw/English error reaching the client.
 function resolveGeminiFailureMessage(err: unknown): { status: number; message: string } {
+  if (err instanceof AiBudgetExceededError) {
+    return { status: 503, message: err.message }
+  }
   if (err instanceof GeminiConfigError) {
     console.error('[api/character] GEMINI_API_KEY is not configured')
     return { status: 500, message: '서버에 GEMINI_API_KEY가 설정되지 않았어요.' }
@@ -700,7 +704,7 @@ async function handleVerifyKnowledge(req: VercelRequest, res: VercelResponse, us
 
     let verification: KnowledgeVerificationResult
     try {
-      verification = await verifyKnowledge(resolveProfessionLabel(character), title.trim(), content.trim())
+      verification = await verifyKnowledge(resolveProfessionLabel(character), title.trim(), content.trim(), { userId, feature: 'knowledge_verify' })
     } catch (err) {
       // The call itself failed (config/timeout/network/non-2xx) — nothing
       // usable came back, so this attempt shouldn't count against today's
@@ -876,6 +880,7 @@ async function handleGenerateStudy(req: VercelRequest, res: VercelResponse, user
         knownTitlesResult.rows.map((r) => r.title),
         characterAgeTier,
         exampleCount,
+        { userId, feature: 'self_study' },
       )
     } catch (err) {
       // 생성 자체가 실패했거나(설정/타임아웃/네트워크/비2xx) 응답을 해석할
@@ -1593,7 +1598,7 @@ async function handleGetObjectiveQuiz(req: VercelRequest, res: VercelResponse, u
 
     let generated
     try {
-      generated = await generateObjectiveQuizBatch(resolveProfessionLabel(character), characterAgeTier, objectiveQuizCount, choiceCount)
+      generated = await generateObjectiveQuizBatch(resolveProfessionLabel(character), characterAgeTier, objectiveQuizCount, choiceCount, { userId, feature: 'objective_quiz' })
     } catch (err) {
       const { status, message } = resolveGeminiFailureMessage(err)
       res.status(status).json({ error: message })
@@ -1905,7 +1910,7 @@ async function handleGetFinalExam(req: VercelRequest, res: VercelResponse, userI
 
     let generated
     try {
-      generated = await generateFinalExamBatch(resolveProfessionLabel(character), tier, savedEntries, questionCount, choiceCount)
+      generated = await generateFinalExamBatch(resolveProfessionLabel(character), tier, savedEntries, questionCount, choiceCount, { userId, feature: 'final_exam' })
     } catch (err) {
       const { status, message } = resolveGeminiFailureMessage(err)
       res.status(status).json({ error: message })
