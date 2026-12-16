@@ -7,12 +7,18 @@ export interface ChatAttachment {
   name?: string | null
 }
 
+export interface ChatSource {
+  uri: string
+  title: string | null
+}
+
 export interface ChatMessage {
   role: 'user' | 'ai'
   text: string
   ai?: 'Gemini' | 'GPT' | 'Claude' | 'DeepSeek'
   error?: boolean
   attachments?: ChatAttachment[]
+  sources?: ChatSource[]
 }
 
 export interface RecentChat {

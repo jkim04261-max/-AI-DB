@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
-import { FileText, MoreHorizontal, RotateCcw, Trash2, User } from 'lucide-react'
+import { FileText, MoreHorizontal, RotateCcw, Search, Trash2, User } from 'lucide-react'
 import { upload } from '@vercel/blob/client'
 import { useChats } from '../context/ChatContext'
 import { useAuth } from '../context/AuthContext'
@@ -204,6 +204,28 @@ export default function ChatPage() {
                   ) : (
                     msg.text
                   ))}
+                {msg.role === 'ai' && !msg.error && msg.sources && msg.sources.length > 0 && (
+                  <div className="mt-2 border-t border-slate-200 pt-2">
+                    <p className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-slate-400">
+                      <Search size={11} />
+                      출처
+                    </p>
+                    <ul className="space-y-1">
+                      {msg.sources.map((source, si) => (
+                        <li key={si}>
+                          <a
+                            href={source.uri}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="truncate text-xs text-indigo-500 underline hover:text-indigo-600"
+                          >
+                            {source.title || source.uri}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {msg.role === 'ai' && msg.error && i === chat.messages.length - 1 && !isPending && (
                   <button
                     type="button"

@@ -5,6 +5,7 @@ import {
   type ConversationRow,
   type MessageAttachmentRow,
   type MessageRow,
+  type GroundingSource,
 } from '../_lib/db'
 import { getSessionUser, requireVerifiedEmail } from '../_lib/auth'
 import {
@@ -253,9 +254,11 @@ async function handleGet(_req: VercelRequest, res: VercelResponse, id: number, u
       attachment_url: string | null
       attachment_mime_type: string | null
       attachment_name: string | null
+      grounding_sources: GroundingSource[] | null
     }>`
       SELECT m.id AS message_id, m.role, m.content, m.ai_provider, m.is_error,
-        a.url AS attachment_url, a.mime_type AS attachment_mime_type, a.name AS attachment_name
+        a.url AS attachment_url, a.mime_type AS attachment_mime_type, a.name AS attachment_name,
+        m.grounding_sources
       FROM messages m
       LEFT JOIN message_attachments a ON a.message_id = m.id
       WHERE m.conversation_id = ${id}
@@ -268,6 +271,7 @@ async function handleGet(_req: VercelRequest, res: VercelResponse, id: number, u
       ai: string | undefined
       error: boolean
       attachments: { url: string; mimeType: string | null; name: string | null }[]
+      sources: GroundingSource[] | null
     }
     const messagesById = new Map<number, BuiltMessage>()
     const orderedMessageIds: number[] = []
@@ -280,6 +284,7 @@ async function handleGet(_req: VercelRequest, res: VercelResponse, id: number, u
           ai: row.ai_provider ?? undefined,
           error: row.is_error,
           attachments: [],
+          sources: row.grounding_sources ?? null,
         }
         messagesById.set(row.message_id, msg)
         orderedMessageIds.push(row.message_id)
@@ -298,7 +303,11 @@ async function handleGet(_req: VercelRequest, res: VercelResponse, id: number, u
         ...conversation,
         messages: orderedMessageIds.map((messageId) => {
           const msg = messagesById.get(messageId)!
-          return { ...msg, attachments: msg.attachments.length > 0 ? msg.attachments : undefined }
+          return {
+            ...msg,
+            attachments: msg.attachments.length > 0 ? msg.attachments : undefined,
+            sources: msg.sources && msg.sources.length > 0 ? msg.sources : undefined,
+          }
         }),
       },
     })
@@ -485,10 +494,13 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
     }
 
     let replyText: string
+    let sources: GroundingSource[] | null = null
     let isError = false
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
-      replyText = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' })
+      const reply = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' })
+      replyText = reply.text
+      sources = reply.sources
     } catch (err) {
       isError = true
       replyText = resolveGeminiFailureMessage(err)
@@ -500,19 +512,19 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
     }
 
     await sql`
-      INSERT INTO messages (conversation_id, role, ai_provider, content, is_error)
-      VALUES (${id}, 'ai', 'Gemini', ${replyText}, ${isError})
+      INSERT INTO messages (conversation_id, role, ai_provider, content, is_error, grounding_sources)
+      VALUES (${id}, 'ai', 'Gemini', ${replyText}, ${isError}, ${sources ? JSON.stringify(sources) : null})
     `
     await sql`UPDATE conversations SET updated_at = now() WHERE id = ${id}`
 
     const responseBody: {
       userMessage: { role: 'user'; text: string; attachments: IncomingAttachment[] }
-      aiMessage: { role: 'ai'; ai: string; text: string; error: boolean }
+      aiMessage: { role: 'ai'; ai: string; text: string; error: boolean; sources: GroundingSource[] | null }
       dailyQuestionLimit?: number
       remaining?: number
     } = {
       userMessage: { role: 'user', text: messageText, attachments: incomingAttachments },
-      aiMessage: { role: 'ai', ai: 'Gemini', text: replyText, error: isError },
+      aiMessage: { role: 'ai', ai: 'Gemini', text: replyText, error: isError, sources },
     }
     if (limitEnabled && reserved) {
       responseBody.dailyQuestionLimit = DAILY_QUESTION_LIMIT
@@ -604,10 +616,13 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
     }))
 
     let replyText: string
+    let sources: GroundingSource[] | null = null
     let isError = false
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
-      replyText = await getGeminiReply(userMessage.content, history, imageAttachments, { userId, feature: 'chat' })
+      const reply = await getGeminiReply(userMessage.content, history, imageAttachments, { userId, feature: 'chat' })
+      replyText = reply.text
+      sources = reply.sources
     } catch (err) {
       isError = true
       replyText = resolveGeminiFailureMessage(err)
@@ -617,17 +632,17 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
     }
 
     await sql`
-      UPDATE messages SET content = ${replyText}, is_error = ${isError}
+      UPDATE messages SET content = ${replyText}, is_error = ${isError}, grounding_sources = ${sources ? JSON.stringify(sources) : null}
       WHERE id = ${lastMessage.id}
     `
     await sql`UPDATE conversations SET updated_at = now() WHERE id = ${id}`
 
     const responseBody: {
-      aiMessage: { role: 'ai'; ai: string; text: string; error: boolean }
+      aiMessage: { role: 'ai'; ai: string; text: string; error: boolean; sources: GroundingSource[] | null }
       dailyQuestionLimit?: number
       remaining?: number
     } = {
-      aiMessage: { role: 'ai', ai: 'Gemini', text: replyText, error: isError },
+      aiMessage: { role: 'ai', ai: 'Gemini', text: replyText, error: isError, sources },
     }
     if (limitEnabled && reserved) {
       responseBody.dailyQuestionLimit = DAILY_QUESTION_LIMIT

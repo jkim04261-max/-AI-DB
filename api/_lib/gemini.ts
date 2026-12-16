@@ -1,6 +1,8 @@
 import { AGE_TIER_LABEL, type AgeTier } from './characterAge'
 import { estimateCostUsd, perCallReserveUsd, recordAiUsageEvent, reserveBudget, settleBudget } from './aiUsage'
 import { buildCurrentDateSystemInstruction } from './currentDateContext'
+import { shouldAttemptSearch, buildSearchGuidanceInstruction, extractGroundingSources } from './searchGrounding'
+import type { GroundingSource } from './db'
 
 // Overridable via env for whichever model the account currently has access
 // to. `gemini-2.5-flash-lite` (and the `gemini-flash-latest` alias, which
@@ -77,11 +79,26 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+interface GeminiGroundingChunk {
+  web?: { uri?: string; title?: string }
+}
+
+interface GeminiGroundingMetadata {
+  // 비어있지 않으면 모델이 "실제로" 검색을 실행한 것 — 도구를 함께
+  // 보냈다고 해서 항상 검색하는 것은 아니다(모델이 필요 여부를 직접
+  // 판단한다).
+  webSearchQueries?: string[]
+  groundingChunks?: GeminiGroundingChunk[]
+}
+
 interface GeminiCallResult {
   status: number
   data: {
     error?: { message?: string }
-    candidates?: { content?: { parts?: { text?: string }[] } }[]
+    candidates?: {
+      content?: { parts?: { text?: string }[] }
+      groundingMetadata?: GeminiGroundingMetadata
+    }[]
     usageMetadata?: {
       promptTokenCount?: number
       candidatesTokenCount?: number
@@ -132,6 +149,13 @@ interface GeminiCallOptions {
   // prose — chat (getGeminiReply) never does, so its response shape is
   // completely unaffected by this addition.
   generationConfig?: Record<string, unknown>
+  // 지시서(실시간 웹 검색 및 AI 답변 정확성 개선): 넘기면 Gemini에게
+  // Google Search Grounding 도구를 "쓸 수 있다"고 알려줄 뿐 — 실제로
+  // 검색할지는 모델이 질문을 보고 직접 판단한다. getGeminiReply(채팅)
+  // 에서만, 그것도 최신성이 필요해 보이는 질문일 때만 넘긴다(비용
+  // 절감 — shouldAttemptSearch 참고). 다른 Gemini 호출(지식검증 등)은
+  // 이 옵션을 전혀 쓰지 않는다.
+  tools?: Array<Record<string, unknown>>
   // 지시서(AI API 토큰 사용량 및 비용 통제): 넘기면 호출 전에 월간 예산을
   // 원자적으로 예약하고(초과 시 Gemini를 호출하지 않고 바로 차단),
   // 호출이 끝나면 실제 토큰·비용을 ai_usage_events에 기록한다.
@@ -215,6 +239,7 @@ async function doCallGeminiWithRetry(
             ? { systemInstruction: { parts: [{ text: options.systemInstruction }] } }
             : {}),
           ...(options.generationConfig ? { generationConfig: options.generationConfig } : {}),
+          ...(options.tools ? { tools: options.tools } : {}),
         }),
         signal: controller.signal,
       })
@@ -274,12 +299,20 @@ async function doCallGeminiWithRetry(
   throw new GeminiApiError(TRANSIENT_FAILURE_MESSAGE, 502)
 }
 
+export interface GeminiChatReply {
+  text: string
+  // 모델이 실제로 Google 검색을 실행했을 때만 채워진다(도구를 함께
+  // 보냈어도 모델이 검색하지 않기로 판단했으면 null) — 실제로 검색하지
+  // 않았는데 프런트가 출처 UI를 보여주는 일을 막는 지점.
+  sources: GroundingSource[] | null
+}
+
 export async function getGeminiReply(
   message: string,
   history: GeminiHistoryMessage[],
   attachments?: GeminiImageAttachment[],
   usageContext?: GeminiUsageContext,
-): Promise<string> {
+): Promise<GeminiChatReply> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
     throw new GeminiConfigError()
@@ -305,13 +338,22 @@ export async function getGeminiReply(
     { role: 'user', parts: lastParts },
   ]
 
+  // 지시서(실시간 웹 검색 및 AI 답변 정확성 개선): 최신성이 필요해
+  // 보이는 질문에만 검색 도구를 함께 보낸다 — 일반 대화·창작 질문은
+  // 도구 자체가 없어 검색이 실행될 수 없다(비용 절감).
+  const attemptSearch = shouldAttemptSearch(message)
+  const systemInstruction = attemptSearch
+    ? `${buildCurrentDateSystemInstruction()} ${buildSearchGuidanceInstruction()}`
+    : buildCurrentDateSystemInstruction()
+
   const timeoutMs = attachments && attachments.length > 0 ? IMAGE_REQUEST_TIMEOUT_MS : TEXT_REQUEST_TIMEOUT_MS
   const { status, data } = await callGeminiWithRetry(apiKey, contents, timeoutMs, {
     // 지시서(AI 현재 날짜·연도 자동 인식): 매 호출마다 지금 이 순간의
     // 한국 날짜·시각을 다시 계산해 넘긴다 — 고정된 날짜를 저장해두지
     // 않으므로 서버가 켜져 있는 한 연도가 바뀌어도 코드 수정 없이
     // 자동으로 반영된다.
-    systemInstruction: buildCurrentDateSystemInstruction(),
+    systemInstruction,
+    tools: attemptSearch ? [{ google_search: {} }] : undefined,
     usage: usageContext ? { userId: usageContext.userId, feature: usageContext.feature || 'chat' } : undefined,
   })
 
@@ -326,10 +368,11 @@ export async function getGeminiReply(
     throw new GeminiApiError(message, status)
   }
 
-  const text: string =
-    data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? ''
+  const candidate = data?.candidates?.[0]
+  const text: string = candidate?.content?.parts?.map((p) => p.text ?? '').join('') ?? ''
+  const sources = candidate ? extractGroundingSources(candidate) : null
 
-  return text || '답변을 생성하지 못했어요. 다시 시도해주세요.'
+  return { text: text || '답변을 생성하지 못했어요. 다시 시도해주세요.', sources }
 }
 
 export type KnowledgeVerificationStatus = 'appropriate' | 'needs_revision' | 'unverifiable'

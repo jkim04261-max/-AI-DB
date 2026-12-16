@@ -391,7 +391,7 @@ function sql(strings, ...values) {
   }
 
   if (has(text, 'INSERT INTO messages', 'ai_provider')) {
-    const [convId, content, isError] = values
+    const [convId, content, isError, groundingSources] = values
     const id = state.nextMessageId++
     state.messages.push({
       id,
@@ -401,6 +401,7 @@ function sql(strings, ...values) {
       ai_provider: 'Gemini',
       is_error: isError,
       client_request_id: null,
+      grounding_sources: groundingSources ?? null,
     })
     return Promise.resolve({ rows: [] })
   }
@@ -421,11 +422,12 @@ function sql(strings, ...values) {
   }
 
   if (has(text, 'UPDATE messages SET content')) {
-    const [content, isError, id] = values
+    const [content, isError, groundingSources, id] = values
     const m = state.messages.find((m) => m.id === id)
     if (m) {
       m.content = content
       m.is_error = isError
+      m.grounding_sources = groundingSources ?? null
     }
     return Promise.resolve({ rows: [] })
   }
@@ -436,6 +438,7 @@ function sql(strings, ...values) {
     const rows = []
     for (const m of state.messages.filter((m) => m.conversation_id === convId)) {
       const atts = state.attachments.filter((a) => a.message_id === m.id).sort((a, b) => a.position - b.position)
+      const groundingSources = m.grounding_sources ? JSON.parse(m.grounding_sources) : null
       if (atts.length === 0) {
         rows.push({
           message_id: m.id,
@@ -446,6 +449,7 @@ function sql(strings, ...values) {
           attachment_url: null,
           attachment_mime_type: null,
           attachment_name: null,
+          grounding_sources: groundingSources,
         })
       } else {
         for (const a of atts) {
@@ -458,6 +462,7 @@ function sql(strings, ...values) {
             attachment_url: a.url,
             attachment_mime_type: a.mime_type,
             attachment_name: a.name,
+            grounding_sources: groundingSources,
           })
         }
       }
