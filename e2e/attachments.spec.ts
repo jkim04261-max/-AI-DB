@@ -73,7 +73,7 @@ test.describe('attachments', () => {
       { name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.from('not an image or pdf') },
     ])
 
-    await expect(page.getByText(/PNG, JPEG, WEBP, GIF 이미지 또는 PDF 파일만/)).toBeVisible()
+    await expect(page.getByText(/PNG, JPEG, WEBP, GIF 이미지, PDF 또는 TXT 파일만/)).toBeVisible()
     await expect(page.locator('img[alt="clip.mp4"]')).toHaveCount(0)
   })
 

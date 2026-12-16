@@ -76,7 +76,7 @@ export default function ChatInput({ onSendMessage, isLoading }: ChatInputProps) 
 
     const validFiles = newFiles.filter((file) => {
       if (!ALLOWED_ATTACHMENT_TYPES.includes(file.type)) {
-        setErrorMsg('PNG, JPEG, WEBP, GIF 이미지 또는 PDF 파일만 첨부할 수 있어요.')
+        setErrorMsg('PNG, JPEG, WEBP, GIF 이미지, PDF 또는 TXT 파일만 첨부할 수 있어요.')
         return false
       }
       if (file.size > MAX_ATTACHMENT_BYTES) {

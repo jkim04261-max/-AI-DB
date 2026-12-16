@@ -6,7 +6,7 @@ import { getSessionUser, requireVerifiedEmail } from '../_lib/auth'
 // ALLOWED_ATTACHMENT_MIME_TYPES와 반드시 같은 목록이어야 한다 — 여기서
 // 막힌 타입은 업로드 자체가 안 되므로, 둘 중 하나만 넓히면 업로드는
 // 성공했는데 전송은 거부되는(또는 그 반대) 불일치가 생긴다.
-const ALLOWED_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf']
+const ALLOWED_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf', 'text/plain']
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024 // 8MB
 
 // Generates short-lived client tokens for direct browser -> Vercel Blob

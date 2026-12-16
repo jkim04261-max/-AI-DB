@@ -24,18 +24,20 @@ import {
   type ReserveResult,
 } from '../_lib/dailyLimit'
 
-// 지시서(첨부 파일 확장): 이미지 외에 PDF도 허용한다 — Gemini의
-// generateContent가 inlineData로 직접 받는 타입이라(이미지·PDF·오디오·
-// 비디오만 지원), 다른 코드 변경 없이 이 목록에만 추가하면 기존 흐름
-// (blob 업로드 → base64 인코딩 → inlineData)을 그대로 탄다. .doc/.docx는
-// Gemini가 바이너리를 못 읽어 의미 없이 들어가므로 포함하지 않는다(
-// src/lib/attachments.ts 참고).
+// 지시서(첨부 파일 확장): 이미지·PDF 외에 일반 텍스트(.txt)도 허용한다 —
+// Gemini의 generateContent가 inlineData로 직접 받는 타입이라(이미지·PDF·
+// 오디오·비디오·text/plain만 지원), 다른 코드 변경 없이 이 목록에만
+// 추가하면 기존 흐름(blob 업로드 → base64 인코딩 → inlineData)을 그대로
+// 탄다. .doc/.docx, .xlsx는 Gemini가 바이너리를 못 읽어 의미 없이
+// 들어가므로 포함하지 않는다(서버에서 텍스트를 먼저 추출하는 별도
+// 파이프라인이 필요해 이번 범위 밖 — src/lib/attachments.ts 참고).
 const ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
   'image/webp',
   'image/gif',
   'application/pdf',
+  'text/plain',
 ])
 
 const MAX_ATTACHMENTS_PER_MESSAGE = 10

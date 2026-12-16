@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
-import { FileText, MoreHorizontal, RotateCcw, Search, Trash2, User } from 'lucide-react'
+import { Download, FileText, MoreHorizontal, RotateCcw, Search, Trash2, User } from 'lucide-react'
 import { upload } from '@vercel/blob/client'
 import { useChats } from '../context/ChatContext'
 import { useAuth } from '../context/AuthContext'
@@ -63,6 +63,30 @@ export default function ChatPage() {
     }
 
     sendMessage(chat.id, text, attachments)
+  }
+
+  // 지시서(문서 분석·PDF 처리·다운로드): AI 답변을 TXT로 내려받는다 —
+  // 서버 요청 없이 메시지 텍스트를 Blob으로 바로 만들어 내려받으므로
+  // 버튼을 연타해도 요청이 중복으로 쌓이지 않는다(네트워크 호출 자체가
+  // 없음). downloadingIndex로 같은 메시지의 중복 클릭만 아이콘으로
+  // 짧게 표시해 사용자에게 처리 중임을 알린다.
+  const [downloadingIndex, setDownloadingIndex] = useState<number | null>(null)
+  const handleDownloadText = (index: number, text: string) => {
+    if (downloadingIndex === index) return
+    setDownloadingIndex(index)
+    try {
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `누리AI-답변-${Date.now()}.txt`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    } finally {
+      setTimeout(() => setDownloadingIndex(null), 800)
+    }
   }
 
   const handleDeleteConfirm = async () => {
@@ -225,6 +249,16 @@ export default function ChatPage() {
                       ))}
                     </ul>
                   </div>
+                )}
+                {msg.role === 'ai' && !msg.error && msg.text && (
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadText(i, msg.text)}
+                    className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-slate-600"
+                  >
+                    <Download size={11} />
+                    {downloadingIndex === i ? '다운로드 중...' : 'TXT로 다운로드'}
+                  </button>
                 )}
                 {msg.role === 'ai' && msg.error && i === chat.messages.length - 1 && !isPending && (
                   <button
