@@ -159,8 +159,9 @@ async function run() {
     t.assert(res.statusCode === 400, 'more than 10 attachments is rejected (400)')
   }
   {
-    // 지시서(첨부 파일 확장): .doc/.docx는 Gemini가 바이너리로 직접
-    // 읽을 수 없어 허용 목록 밖이다 — 거부되는지 직접 확인한다.
+    // 지시서(문서 분석·PDF 처리 기능 개선 2단계): .xlsx는 안전하게
+    // 패키지를 추가할 방법을 아직 확인하지 못해 허용 목록 밖이다 —
+    // 거부되는지 직접 확인한다. (.docx는 이제 지원됨 — 아래 별도 테스트)
     const res = mockRes()
     const cookie = cookieHeaderFor(auth, 6, 0)
     await convHandler(
@@ -168,18 +169,18 @@ async function run() {
         method: 'POST',
         query: { id: '600' },
         body: {
-          text: 'word doc',
+          text: 'excel sheet',
           attachments: [{
-            url: `${TRUSTED_BLOB_HOST}/a.docx`,
-            mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            name: 'a.docx',
+            url: `${TRUSTED_BLOB_HOST}/a.xlsx`,
+            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            name: 'a.xlsx',
           }],
         },
         headers: { cookie, host: 'test.local' },
       },
       res,
     )
-    t.assert(res.statusCode === 400, 'a .docx attachment (unsupported by Gemini) is rejected (400)')
+    t.assert(res.statusCode === 400, 'an .xlsx attachment (not yet safely supported) is rejected (400)')
   }
 
   // --- successful attachment: accepted, stored, and retrievable afterward ---
@@ -253,8 +254,8 @@ async function run() {
     t.assert(res.body.userMessage.attachments[0]?.mimeType === 'text/plain', 'the accepted TXT attachment keeps its mime type')
   }
   {
-    // 허용되지 않는 문서 형식(.docx)은 여전히 거부된다 — Gemini가
-    // 바이너리를 읽지 못해 조용히 실패하는 대신 명확히 막는다.
+    // 아직 지원하지 않는 문서 형식(.xlsx)은 여전히 거부된다 — Gemini도
+    // 못 읽고 서버도 추출하지 못해 조용히 실패하는 대신 명확히 막는다.
     const res = mockRes()
     const cookie = cookieHeaderFor(auth, 7, 0)
     await convHandler(
@@ -262,12 +263,12 @@ async function run() {
         method: 'POST',
         query: { id: '700' },
         body: {
-          text: 'here is a docx file',
+          text: 'here is an xlsx file',
           attachments: [
             {
-              url: `${TRUSTED_BLOB_HOST}/d.docx`,
-              mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-              name: 'd.docx',
+              url: `${TRUSTED_BLOB_HOST}/d.xlsx`,
+              mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              name: 'd.xlsx',
             },
           ],
         },
@@ -275,7 +276,7 @@ async function run() {
       },
       res,
     )
-    t.assert(res.statusCode === 400, 'a DOCX attachment is rejected (400) — not yet supported, so it must not be silently accepted')
+    t.assert(res.statusCode === 400, 'an XLSX attachment is rejected (400) — not yet supported, so it must not be silently accepted')
   }
   {
     // 경계값: 정확히 10개(상한)는 통과해야 한다.

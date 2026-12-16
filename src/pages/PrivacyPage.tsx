@@ -24,7 +24,7 @@ export default function PrivacyPage() {
             생성한 응답, 대화 제목, 대화/메시지 생성·수정 시각
           </li>
           <li>
-            <span className="font-medium text-slate-700">첨부 파일 정보</span> — 대화에 첨부한 이미지·PDF·텍스트(TXT)
+            <span className="font-medium text-slate-700">첨부 파일 정보</span> — 대화에 첨부한 이미지·PDF·텍스트(TXT)·Word(.docx)
             파일(최대 10장, 장당 8MB 이하) 자체와, 해당 파일의 저장 위치(URL)·형식·파일명 등 메타데이터
           </li>
           <li>
