@@ -20,6 +20,7 @@ export default function ChatPage() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [downloadingIndex, setDownloadingIndex] = useState<number | null>(null)
   const chat = getChat(id)
 
   useEffect(() => {
@@ -70,7 +71,6 @@ export default function ChatPage() {
   // 버튼을 연타해도 요청이 중복으로 쌓이지 않는다(네트워크 호출 자체가
   // 없음). downloadingIndex로 같은 메시지의 중복 클릭만 아이콘으로
   // 짧게 표시해 사용자에게 처리 중임을 알린다.
-  const [downloadingIndex, setDownloadingIndex] = useState<number | null>(null)
   const handleDownloadText = (index: number, text: string) => {
     if (downloadingIndex === index) return
     setDownloadingIndex(index)
