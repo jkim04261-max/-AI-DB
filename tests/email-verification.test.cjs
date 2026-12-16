@@ -98,6 +98,16 @@ async function run() {
     t.assert(capturedVerifyUrl.includes('/verify-email?token='), '인증 링크는 /verify-email?token=... 형태다')
   }
 
+  // --- 긴급 버그 수정 2번("이메일 중복 가입" 회귀): 같은 이메일로
+  // 두 번째 가입을 시도하면 409로 거부되고 이메일을 다시 보내지 않는다 ---
+  {
+    const beforeCalls = fetchCalls.length
+    const res = mockRes()
+    await signupHandler(signupReq({ email: 'alice@naver.com', password: 'anotherpass1' }), res)
+    t.assert(res.statusCode === 409, '이미 가입된 이메일로 다시 가입하면 409로 거부된다')
+    t.assert(fetchCalls.length === beforeCalls, '중복 가입 시도는 인증 메일을 다시 보내지 않는다')
+  }
+
   // --- 로그인: 미인증 계정도 로그인 자체는 막히지 않는다(기존 사용 흐름 보호) ---
   {
     const res = mockRes()
@@ -136,6 +146,26 @@ async function run() {
     const res = mockRes()
     await signupHandler(verifyReq({ token: 'not-a-real-token' }), res)
     t.assert(res.statusCode === 400, '존재하지 않는 토큰도 400으로 거부된다')
+  }
+
+  // --- 긴급 버그 수정 2번("토큰 만료" 회귀): 만료시간이 지난 인증
+  // 토큰은 유효한 토큰이어도 거부되고, 계정은 여전히 미인증 상태다 ---
+  mock.reset()
+  stubResendSuccess()
+  {
+    const signupRes = mockRes()
+    await signupHandler(signupReq({ email: 'expired@naver.com', password: 'longenough1' }), signupRes)
+    const match = fetchCalls[fetchCalls.length - 1].html.match(/token=([a-f0-9]+)/)
+    const rawToken = match[1]
+
+    const tokenRow = mock.state.emailVerificationTokens.find((t) => t.user_id === signupRes.body.user.id)
+    tokenRow.expires_at = new Date(Date.now() - 60 * 1000).toISOString() // 1분 전에 만료됨
+
+    const res = mockRes()
+    await signupHandler(verifyReq({ token: rawToken }), res)
+    t.assert(res.statusCode === 400, '만료된 토큰은 유효한 토큰이어도 400으로 거부된다')
+    const stillUnverified = mock.state.users.get(signupRes.body.user.id)
+    t.assert(stillUnverified.email_verified === false, '만료된 토큰으로는 계정이 인증 완료 처리되지 않는다')
   }
 
   // --- 재발송: 로그인하지 않으면 거부된다 ---

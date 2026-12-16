@@ -9,7 +9,7 @@ import KakaoLoginButton from '../components/KakaoLoginButton'
 import GoogleLoginButton from '../components/GoogleLoginButton'
 
 export default function SignupPage() {
-  const { signup, naverLoginEnabled, kakaoLoginEnabled, googleLoginEnabled } = useAuth()
+  const { signup, resendVerificationEmail, naverLoginEnabled, kakaoLoginEnabled, googleLoginEnabled } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -23,6 +23,24 @@ export default function SignupPage() {
   // 인증 메일을 보냈다는 안내를 한 번 보여준다(계속하기를 눌러야 홈으로
   // 이동 — 로그인·이용 자체를 막지는 않는다, 안내만 추가).
   const [signedUp, setSignedUp] = useState<{ emailSent: boolean } | null>(null)
+  // 지시서(회원가입 이메일 인증 오류 수정 — "메일 발송 실패 시 재시도
+  // 버튼을 제공하고 안전한 재시도 횟수 제한을 적용"): 서버(api/auth/
+  // signup.ts handleResendVerification)가 이미 1분 간격·하루 5회 한도를
+  // 강제하므로, 여기서는 그 결과를 그대로 보여주기만 한다.
+  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [resendError, setResendError] = useState<string | null>(null)
+
+  const handleResend = async () => {
+    setResendState('sending')
+    setResendError(null)
+    try {
+      await resendVerificationEmail()
+      setResendState('sent')
+    } catch (err) {
+      setResendState('error')
+      setResendError(err instanceof Error ? err.message : '인증 메일을 다시 보내지 못했어요.')
+    }
+  }
 
   const canSubmit = agreedTerms && agreedPrivacy
 
@@ -65,9 +83,26 @@ export default function SignupPage() {
           <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
             {signedUp.emailSent
               ? '입력하신 이메일로 인증 메일을 보냈어요. 메일함에서 링크를 눌러 인증을 완료해주세요.'
-              : '계정은 만들어졌지만 인증 메일 발송에 문제가 있었어요. 마이페이지에서 다시 보낼 수 있어요.'}
+              : '계정은 만들어졌지만 인증 메일 발송에 문제가 있었어요. 아래 버튼으로 다시 보내거나, 마이페이지에서 나중에 다시 보낼 수 있어요.'}
           </p>
         </div>
+
+        {!signedUp.emailSent && (
+          <div className="w-full">
+            <button
+              type="button"
+              onClick={handleResend}
+              disabled={resendState === 'sending' || resendState === 'sent'}
+              className="w-full rounded-xl border border-indigo-200 py-2.5 text-sm font-semibold text-indigo-600 transition hover:bg-indigo-50 disabled:opacity-60 dark:border-indigo-500/40 dark:text-indigo-300 dark:hover:bg-indigo-500/10"
+            >
+              {resendState === 'sending' ? '다시 보내는 중...' : resendState === 'sent' ? '다시 보냈어요' : '인증 메일 다시 보내기'}
+            </button>
+            {resendState === 'error' && resendError && (
+              <p className="mt-2 text-xs text-red-500">{resendError}</p>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => navigate('/')}

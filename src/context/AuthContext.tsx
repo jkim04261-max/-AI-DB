@@ -37,6 +37,7 @@ interface AuthContextValue {
   // 서버가 session.sub 기준으로만 발송 대상을 정하므로 이메일을 따로
   // 넘기지 않는다.
   resendVerificationEmail: () => Promise<{ message: string }>
+  refreshUser: () => Promise<void>
   // 지시서(누리AI 신규 개발 PR — 네이버 간편 로그인 및 회원가입 연동 4번
   // "환경변수가 누락된 경우 ... 네이버 로그인 기능만 안전하게
   // 비활성화한다"): /api/auth/me가 내려주는 값 그대로 — 로딩 중엔
@@ -177,6 +178,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setRemainingQuestions(null)
   }, [])
 
+  // 지시서(회원가입 이메일 인증 오류 수정 — "인증 완료 후 재로그인
+  // 없이도 인증 상태와 채팅 접근 권한이 정상 갱신되는지 확인"): 지금까지
+  // 이메일 인증(/verify-email)은 서버의 users.email_verified를 바꿀
+  // 뿐, 이미 로드된 AuthContext의 user.emailVerified는 그대로 두어
+  // 인증 직후에도 "이메일 미인증" 배지와 채팅 차단이 남아 있었다(탭을
+  // 새로고침하거나 재로그인해야만 반영됐다). /api/auth/me를 다시 불러
+  // 같은 상태를 즉시 갱신한다.
+  const refreshUser = useCallback(async () => {
+    const res = await fetch('/api/auth/me')
+    const data = (await res.json().catch(() => ({}))) as MeResponse
+    applyMeResponse(data)
+  }, [applyMeResponse])
+
   const resendVerificationEmail = useCallback(async () => {
     const res = await fetch('/api/auth/resend-verification', { method: 'POST' })
     const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
@@ -312,6 +326,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
         deleteAccount,
         resendVerificationEmail,
+        refreshUser,
         naverLoginEnabled,
         linkNaverAccount,
         cancelNaverLink,
