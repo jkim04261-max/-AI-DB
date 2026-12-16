@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useNavigate } from 'react-router-dom'
-import type { ChatAttachment, ChatMessage } from '../data/chats'
+import type { ChatAttachment, ChatMessage, ChatSource } from '../data/chats'
 import { formatRelativeTime } from '../lib/time'
 import { useAuth } from './AuthContext'
 
@@ -113,19 +113,22 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
   }, [])
 
-  const appendAiReply = useCallback((id: string, text: string, error = false) => {
-    setChats((prev) =>
-      prev.map((chat) =>
-        chat.id === id
-          ? {
-              ...chat,
-              time: '방금 전',
-              messages: [...chat.messages, { role: 'ai', ai: 'Gemini', text, error }],
-            }
-          : chat,
-      ),
-    )
-  }, [])
+  const appendAiReply = useCallback(
+    (id: string, text: string, error = false, sources?: ChatSource[]) => {
+      setChats((prev) =>
+        prev.map((chat) =>
+          chat.id === id
+            ? {
+                ...chat,
+                time: '방금 전',
+                messages: [...chat.messages, { role: 'ai', ai: 'Gemini', text, error, sources }],
+              }
+            : chat,
+        ),
+      )
+    },
+    [],
+  )
 
   const sendMessage = useCallback(
     (id: string, text: string, attachments?: ChatAttachment[]) => {
@@ -173,7 +176,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           if (typeof data.remaining === 'number') {
             setRemainingQuestions(data.remaining)
           }
-          appendAiReply(id, data.aiMessage.text, data.aiMessage.error)
+          appendAiReply(id, data.aiMessage.text, data.aiMessage.error, data.aiMessage.sources)
         })
         .catch((err: Error) => appendAiReply(id, err.message, true))
         .finally(() => setPending(id, false))
@@ -184,22 +187,25 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Replaces the last message (the failed AI reply) rather than appending,
   // so a retry updates that bubble in place instead of stacking a new one
   // below it — matching the server, which updates the same message row.
-  const replaceLastAiReply = useCallback((id: string, text: string, error = false) => {
-    setChats((prev) =>
-      prev.map((chat) =>
-        chat.id === id
-          ? {
-              ...chat,
-              time: '방금 전',
-              messages: [
-                ...chat.messages.slice(0, -1),
-                { role: 'ai', ai: 'Gemini', text, error },
-              ],
-            }
-          : chat,
-      ),
-    )
-  }, [])
+  const replaceLastAiReply = useCallback(
+    (id: string, text: string, error = false, sources?: ChatSource[]) => {
+      setChats((prev) =>
+        prev.map((chat) =>
+          chat.id === id
+            ? {
+                ...chat,
+                time: '방금 전',
+                messages: [
+                  ...chat.messages.slice(0, -1),
+                  { role: 'ai', ai: 'Gemini', text, error, sources },
+                ],
+              }
+            : chat,
+        ),
+      )
+    },
+    [],
+  )
 
   const retryLastMessage = useCallback(
     (id: string) => {
@@ -232,7 +238,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           if (typeof data.remaining === 'number') {
             setRemainingQuestions(data.remaining)
           }
-          replaceLastAiReply(id, data.aiMessage.text, data.aiMessage.error)
+          replaceLastAiReply(id, data.aiMessage.text, data.aiMessage.error, data.aiMessage.sources)
         })
         .catch((err: Error) => replaceLastAiReply(id, err.message, true))
         .finally(() => setPending(id, false))

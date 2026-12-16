@@ -398,6 +398,12 @@ export function ensureConversationsTables() {
       await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment_mime_type TEXT`
       await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment_name TEXT`
 
+      // 지시서(실시간 웹 검색 및 AI 답변 정확성 개선): Gemini의 Google
+      // Search Grounding이 실제로 검색해 인용한 출처만 담는다 — 검색
+      // 도구를 함께 보냈지만 모델이 실제로는 검색하지 않은 경우 이
+      // 컬럼은 NULL로 남아, 프런트가 "검색했다고 표시"하지 않는다.
+      await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS grounding_sources JSONB`
+
       // One row per image (Vercel Blob URL + metadata; the file itself
       // never touches Postgres), so a single message can carry more than
       // one attachment.
@@ -1267,6 +1273,14 @@ export interface MessageRow {
   attachment_url: string | null
   attachment_mime_type: string | null
   attachment_name: string | null
+  // Gemini Google Search Grounding이 실제로 인용한 출처만 담는다 —
+  // 검색을 시도하지 않았거나 모델이 실제로 검색하지 않았으면 NULL.
+  grounding_sources: GroundingSource[] | null
+}
+
+export interface GroundingSource {
+  uri: string
+  title: string | null
 }
 
 export interface MessageAttachmentRow {

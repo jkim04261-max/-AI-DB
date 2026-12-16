@@ -96,6 +96,22 @@ export function perCallReserveUsd(): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0.01
 }
 
+// 지시서(실시간 웹 검색 및 AI 답변 정확성 개선): Gemini의 Google Search
+// Grounding은 검색 쿼리 1회 실행당 토큰과는 별도로 과금되는 것으로
+// 알려져 있으나, 이 저장소는 그 정확한 단가를 공식 문서로 직접
+// 확인하지 못했다(이 세션의 네트워크 정책상 ai.google.dev에 접근할
+// 수 없었음) — 아래 기본값은 공개적으로 알려진 범위를 참고한 보수적
+// 추정치일 뿐이며, 운영자가 실제 Google 요금을 확인해 이 환경변수로
+// 정확한 값을 설정해야 한다. 검색 도구가 호출에 실려 나갈 때마다 이
+// 금액을 예산에서 추가로 예약해, 검색 기능이 기존 월간 예산 상한을
+// 우회하지 못하게 한다(토큰 비용만으로 예산을 계산하면 실제 지출을
+// 과소평가해 예산 상한의 의미가 없어진다).
+export function searchGroundingFeeUsd(): number {
+  const raw = process.env.AI_SEARCH_GROUNDING_FEE_USD
+  const parsed = raw ? Number(raw) : NaN
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0.035
+}
+
 function currentBudgetPeriod(): string {
   const now = new Date()
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`
@@ -129,14 +145,18 @@ export interface BudgetReservation {
 // Postgres가 같은 행에 대한 UPDATE를 직렬화하므로, "모두 합이 예산 이하"
 // 인 요청만 통과한다 — 읽고-나중에-쓰는 방식이 아니라 매 요청이 자기
 // 몫을 원자적으로 더하려 시도하는 방식이라 레이스가 없다.
-export async function reserveBudget(userId: number, feature: string): Promise<BudgetReservation> {
+export async function reserveBudget(
+  userId: number,
+  feature: string,
+  extraReserveUsd = 0,
+): Promise<BudgetReservation> {
   const budget = monthlyBudgetUsd()
   if (budget === null) {
     return { enforced: false, period: currentBudgetPeriod() }
   }
   await ensureAiUsageTables()
   const period = currentBudgetPeriod()
-  const reserve = perCallReserveUsd()
+  const reserve = perCallReserveUsd() + extraReserveUsd
 
   const result = await sql<{ spent_usd: string }>`
     INSERT INTO ai_usage_budget_ledger (period, spent_usd)
