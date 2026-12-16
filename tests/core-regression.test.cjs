@@ -233,6 +233,51 @@ async function run() {
     t.assert(res.body.userMessage.attachments[0]?.mimeType === 'application/pdf', 'the accepted PDF attachment keeps its mime type')
   }
   {
+    // 지시서(문서 분석·PDF 처리 기능 개선): TXT도 PDF와 같은 경로(Blob
+    // fetch → base64 → Gemini inlineData)로 허용되는지 확인한다.
+    const res = mockRes()
+    const cookie = cookieHeaderFor(auth, 7, 0)
+    await convHandler(
+      {
+        method: 'POST',
+        query: { id: '700' },
+        body: {
+          text: 'here is a txt file',
+          attachments: [{ url: `${TRUSTED_BLOB_HOST}/c.txt`, mimeType: 'text/plain', name: 'c.txt' }],
+        },
+        headers: { cookie, host: 'test.local' },
+      },
+      res,
+    )
+    t.assert(res.statusCode === 201, 'a TXT attachment from the trusted Blob host is accepted (201)')
+    t.assert(res.body.userMessage.attachments[0]?.mimeType === 'text/plain', 'the accepted TXT attachment keeps its mime type')
+  }
+  {
+    // 허용되지 않는 문서 형식(.docx)은 여전히 거부된다 — Gemini가
+    // 바이너리를 읽지 못해 조용히 실패하는 대신 명확히 막는다.
+    const res = mockRes()
+    const cookie = cookieHeaderFor(auth, 7, 0)
+    await convHandler(
+      {
+        method: 'POST',
+        query: { id: '700' },
+        body: {
+          text: 'here is a docx file',
+          attachments: [
+            {
+              url: `${TRUSTED_BLOB_HOST}/d.docx`,
+              mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              name: 'd.docx',
+            },
+          ],
+        },
+        headers: { cookie, host: 'test.local' },
+      },
+      res,
+    )
+    t.assert(res.statusCode === 400, 'a DOCX attachment is rejected (400) — not yet supported, so it must not be silently accepted')
+  }
+  {
     // 경계값: 정확히 10개(상한)는 통과해야 한다.
     const res = mockRes()
     const cookie = cookieHeaderFor(auth, 7, 0)

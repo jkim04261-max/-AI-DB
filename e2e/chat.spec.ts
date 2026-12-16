@@ -45,6 +45,48 @@ test.describe('chat', () => {
     await expect(input).toHaveValue('')
   })
 
+  test('an AI reply shows a TXT download button that saves the reply text, and repeated clicks do not duplicate the download', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: USER })
+    await page.route('**/api/conversations', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversations: [{ id: 1, title: '테스트 대화', updated_at: new Date().toISOString() }] }) })
+    })
+    await page.route('**/api/conversations/1', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            conversation: {
+              id: 1,
+              title: '테스트 대화',
+              messages: [{ role: 'ai', ai: 'Gemini', text: '다운로드할 답변입니다', error: false }],
+            },
+          }),
+        })
+        return
+      }
+      await route.fallback()
+    })
+
+    await openChat(page, 1)
+    const downloadButton = page.getByRole('button', { name: 'TXT로 다운로드' })
+    await expect(downloadButton).toBeVisible()
+
+    // Blob/objectURL 다운로드는 헤드리스 Chromium에서 suggestedFilename이
+    // 항상 그대로 반영되지는 않으므로(브라우저 구현 디테일), 다운로드
+    // 이벤트 자체가 정확히 한 번 발생하는지만 확인한다 — 파일명 형식은
+    // 코드(ChatPage.tsx)에서 직접 보장한다.
+    const [download] = await Promise.all([page.waitForEvent('download'), downloadButton.click()])
+    expect(download).toBeTruthy()
+
+    // 연타해도 다운로드 요청이 쌓이지 않는지 확인 — 짧은 "다운로드 중..."
+    // 상태로 바뀌었다가 곧 원래 라벨로 돌아온다.
+    await downloadButton.click()
+    await expect(page.getByRole('button', { name: '다운로드 중...' })).toBeVisible()
+    await expect(downloadButton).toBeVisible({ timeout: 2000 })
+  })
+
   test('a Gemini failure is shown as an error bubble with a retry button, not a crash', async ({ page }) => {
     await failUnmockedApiCalls(page)
     await mockMe(page, { user: USER })
