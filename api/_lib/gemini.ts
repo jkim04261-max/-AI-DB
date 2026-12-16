@@ -323,19 +323,27 @@ export async function getGeminiReply(
   history: GeminiHistoryMessage[],
   attachments?: GeminiImageAttachment[],
   usageContext?: GeminiUsageContext,
+  // 지시서(문서 분석·PDF 처리 기능 개선 2단계): DOCX는 Gemini가
+  // inlineData로 직접 읽을 수 없는 형식이라, 서버에서 미리 추출한
+  // 텍스트를 여기에 담아 사용자 메시지 앞에 붙여 보낸다. DB에 저장되는
+  // 사용자 메시지 원문(message)은 건드리지 않는다 — Gemini에게만
+  // 전달되는 추가 맥락일 뿐이다.
+  documentContext?: string,
 ): Promise<GeminiChatReply> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
     throw new GeminiConfigError()
   }
 
+  const messageWithContext = documentContext ? `${documentContext}\n\n${message}` : message
+
   // Attachments only ride along on the turn they were sent — past turns in
   // `history` are text-only (see api/conversations/[id].ts), so a
   // conversation's images don't get re-uploaded to Gemini on every
   // follow-up message.
   const lastParts: Array<{ text: string } | { inlineData: GeminiImageAttachment }> = []
-  if (message) {
-    lastParts.push({ text: message })
+  if (messageWithContext) {
+    lastParts.push({ text: messageWithContext })
   }
   for (const attachment of attachments ?? []) {
     lastParts.push({ inlineData: attachment })

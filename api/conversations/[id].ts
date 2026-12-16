@@ -23,14 +23,16 @@ import {
   reserveQuestion,
   type ReserveResult,
 } from '../_lib/dailyLimit'
+import { DOCX_MIME_TYPE, DocumentExtractionError, buildDocumentContext, extractDocxText } from '../_lib/documentExtraction'
 
-// 지시서(첨부 파일 확장): 이미지·PDF 외에 일반 텍스트(.txt)도 허용한다 —
-// Gemini의 generateContent가 inlineData로 직접 받는 타입이라(이미지·PDF·
-// 오디오·비디오·text/plain만 지원), 다른 코드 변경 없이 이 목록에만
-// 추가하면 기존 흐름(blob 업로드 → base64 인코딩 → inlineData)을 그대로
-// 탄다. .doc/.docx, .xlsx는 Gemini가 바이너리를 못 읽어 의미 없이
-// 들어가므로 포함하지 않는다(서버에서 텍스트를 먼저 추출하는 별도
-// 파이프라인이 필요해 이번 범위 밖 — src/lib/attachments.ts 참고).
+// 지시서(첨부 파일 확장): 이미지·PDF·TXT는 Gemini의 generateContent가
+// inlineData로 직접 받는 타입이라(이미지·PDF·오디오·비디오·text/plain만
+// 지원) 그대로 전달한다. DOCX는 Gemini가 바이너리를 못 읽어 서버에서
+// mammoth로 텍스트를 먼저 추출한 뒤 일반 텍스트로 전달한다(아래
+// fetchDocumentContext 참고) — XLSX는 npm의 공개 패키지들이 전부 이
+// 저장소가 추가하기에 안전하지 않은 수준의 보안 권고(암호화되지 않은
+// zip 추출 취약점, 패치되지 않은 ReDoS/프로토타입 오염)를 가지고 있어
+// 이번 범위에서 제외했다(별도 PR·검토 필요 — src/lib/attachments.ts 참고).
 const ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -38,6 +40,7 @@ const ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
   'image/gif',
   'application/pdf',
   'text/plain',
+  DOCX_MIME_TYPE,
 ])
 
 const MAX_ATTACHMENTS_PER_MESSAGE = 10
@@ -139,9 +142,12 @@ async function fetchImageAttachment(
 async function fetchImageAttachments(
   attachments: IncomingAttachment[],
 ): Promise<GeminiImageAttachment[]> {
-  if (attachments.length === 0) return []
+  // DOCX는 inlineData로 보내지 않는다 — fetchDocumentContext가 별도로
+  // 텍스트를 추출해 전달한다.
+  const inlineAttachments = attachments.filter((a) => a.mimeType !== DOCX_MIME_TYPE)
+  if (inlineAttachments.length === 0) return []
 
-  const fetched = await Promise.all(attachments.map(fetchImageAttachment))
+  const fetched = await Promise.all(inlineAttachments.map(fetchImageAttachment))
   const totalBytes = fetched.reduce((sum, f) => sum + f.byteLength, 0)
   if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
     throw new Error(
@@ -149,6 +155,47 @@ async function fetchImageAttachments(
     )
   }
   return fetched.map((f) => f.attachment)
+}
+
+// DOCX는 Gemini가 직접 읽지 못하므로 서버에서 mammoth로 텍스트를 추출해
+// 하나의 문맥 문자열로 합친다. 신뢰된 Blob 호스트에서만 가져오고(SSRF
+// 방지), 실제 바이트의 매직 넘버로 진짜 ZIP(.docx)인지 확인한 뒤에만
+// mammoth로 파싱한다(클라이언트가 보낸 mimeType·확장자는 신뢰하지
+// 않음 — 악성 파일 방어).
+async function fetchDocumentContext(attachments: IncomingAttachment[]): Promise<string | undefined> {
+  const docxAttachments = attachments.filter((a) => a.mimeType === DOCX_MIME_TYPE)
+  if (docxAttachments.length === 0) return undefined
+
+  const contexts: string[] = []
+  for (const a of docxAttachments) {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), ATTACHMENT_FETCH_TIMEOUT_MS)
+    let buffer: Buffer
+    try {
+      const res = await fetch(a.url, { signal: controller.signal })
+      if (!res.ok) throw new Error('첨부 파일을 불러오지 못했어요.')
+      const arrayBuffer = await res.arrayBuffer()
+      if (arrayBuffer.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('첨부 파일이 너무 커요.')
+      buffer = Buffer.from(arrayBuffer)
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError'
+      if (isTimeout) throw new Error('첨부 파일을 불러오는 데 시간이 너무 오래 걸려요.')
+      throw err
+    } finally {
+      clearTimeout(timeout)
+    }
+
+    try {
+      const doc = await extractDocxText(buffer)
+      contexts.push(buildDocumentContext(a.name, doc))
+    } catch (err) {
+      if (err instanceof DocumentExtractionError) {
+        throw new Error(`${a.name}: ${err.message}`)
+      }
+      throw err
+    }
+  }
+  return contexts.join('\n\n')
 }
 
 // GeminiConfigError/GeminiApiError already carry a Korean, user-facing
@@ -500,7 +547,8 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
     let isError = false
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
-      const reply = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' })
+      const documentContext = await fetchDocumentContext(incomingAttachments)
+      const reply = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' }, documentContext)
       replyText = reply.text
       sources = reply.sources
     } catch (err) {
@@ -622,7 +670,14 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
     let isError = false
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
-      const reply = await getGeminiReply(userMessage.content, history, imageAttachments, { userId, feature: 'chat' })
+      const documentContext = await fetchDocumentContext(incomingAttachments)
+      const reply = await getGeminiReply(
+        userMessage.content,
+        history,
+        imageAttachments,
+        { userId, feature: 'chat' },
+        documentContext,
+      )
       replyText = reply.text
       sources = reply.sources
     } catch (err) {

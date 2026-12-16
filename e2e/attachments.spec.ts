@@ -17,6 +17,14 @@ function fakePdf(name: string, sizeBytes = 1024) {
   return { name, mimeType: 'application/pdf', buffer: Buffer.alloc(sizeBytes, 1) }
 }
 
+function fakeDocx(name: string, sizeBytes = 1024) {
+  return {
+    name,
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: Buffer.alloc(sizeBytes, 1),
+  }
+}
+
 async function openChatWithEmptyConversation(page: import('@playwright/test').Page, id: number) {
   await failUnmockedApiCalls(page)
   await mockMe(page, { user: USER })
@@ -73,7 +81,7 @@ test.describe('attachments', () => {
       { name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.from('not an image or pdf') },
     ])
 
-    await expect(page.getByText(/PNG, JPEG, WEBP, GIF 이미지, PDF 또는 TXT 파일만/)).toBeVisible()
+    await expect(page.getByText(/PNG, JPEG, WEBP, GIF 이미지, PDF, TXT 또는 Word\(\.docx\) 파일만/)).toBeVisible()
     await expect(page.locator('img[alt="clip.mp4"]')).toHaveCount(0)
   })
 
@@ -97,6 +105,16 @@ test.describe('attachments', () => {
     await expect(page.getByText('report.pdf')).toBeVisible()
     await expect(page.getByText('(1/10)')).toBeVisible()
     await expect(page.locator('img[alt="report.pdf"]')).toHaveCount(0)
+  })
+
+  test('attaching a DOCX shows a file-chip preview (not a broken image) and counts toward the limit', async ({ page }) => {
+    await openChatWithEmptyConversation(page, 17)
+
+    await page.locator('input[type="file"]').setInputFiles([fakeDocx('contract.docx')])
+
+    await expect(page.getByRole('img', { name: 'contract.docx' })).toBeVisible()
+    await expect(page.getByText('contract.docx')).toBeVisible()
+    await expect(page.getByText('(1/10)')).toBeVisible()
   })
 
   test('mixing images and a PDF in one message works, and removing the PDF frees its slot', async ({ page }) => {
