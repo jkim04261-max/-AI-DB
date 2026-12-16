@@ -245,6 +245,41 @@ async function run() {
     t.assert(aiMsg && aiMsg.sources === undefined, '검색하지 않은 메시지는 재조회해도 출처 배지를 보여줄 근거(sources)가 없다')
   }
 
+  // --- 9. 검색이 필요한 질문도 월간 AI 예산 상한을 우회하지 못한다(PR
+  //     #199의 비용 통제와 충돌하지 않음) — 예산이 이미 초과됐으면
+  //     google_search 도구가 필요한 질문이라도 Gemini 자체를 호출하지
+  //     않는다 ---
+  {
+    const mock = require('./setup-postgres-mock.cjs')
+    mock.reset()
+    const auth = bundle('api/_lib/auth.ts')
+    const convHandler = bundle('api/conversations/[id].ts').default
+
+    process.env.AI_MONTHLY_BUDGET_USD = '0.001'
+    process.env.AI_PER_CALL_RESERVE_USD = '0.01'
+    mock.seedUser(15, { tokenVersion: 0 })
+    mock.seedConversation(1500, 15)
+
+    let fetchCalled = false
+    const originalFetch = global.fetch
+    global.fetch = async (...args) => {
+      fetchCalled = true
+      return originalFetch(...args)
+    }
+    const cookie = cookieHeaderFor(auth, 15, 0)
+    const res = mockRes()
+    await convHandler(
+      { method: 'POST', query: { id: '1500' }, body: { text: '오늘 주요 뉴스를 출처와 함께 알려주세요' }, headers: { cookie, host: 'test.local' } },
+      res,
+    )
+    global.fetch = originalFetch
+    delete process.env.AI_MONTHLY_BUDGET_USD
+    delete process.env.AI_PER_CALL_RESERVE_USD
+
+    t.assert(!fetchCalled, '검색이 필요한 질문이어도 월간 예산이 이미 초과됐으면 Gemini API(검색 포함) 자체를 호출하지 않는다')
+    t.assert(res.statusCode === 201 && res.body.aiMessage.error === true, '예산 초과는 500이 아니라 안내 메시지가 담긴 응답(201)으로 처리된다')
+  }
+
   return t.summary()
 }
 

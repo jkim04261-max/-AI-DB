@@ -1,5 +1,5 @@
 import { AGE_TIER_LABEL, type AgeTier } from './characterAge'
-import { estimateCostUsd, perCallReserveUsd, recordAiUsageEvent, reserveBudget, settleBudget } from './aiUsage'
+import { estimateCostUsd, perCallReserveUsd, recordAiUsageEvent, reserveBudget, searchGroundingFeeUsd, settleBudget } from './aiUsage'
 import { buildCurrentDateSystemInstruction } from './currentDateContext'
 import { shouldAttemptSearch, buildSearchGuidanceInstruction, extractGroundingSources } from './searchGrounding'
 import type { GroundingSource } from './db'
@@ -173,27 +173,38 @@ async function callGeminiWithRetry(
   }
 
   const { userId, feature } = options.usage
-  const reservation = await reserveBudget(userId, feature)
+  // 지시서(실시간 웹 검색): 검색 도구를 함께 보내는 호출은 실제로
+  // 검색이 실행되면 토큰 비용과 별도로 추가 과금될 수 있으므로, 그
+  // 가능성을 예산 예약 단계에서부터 반영해 검색 기능이 월간 예산
+  // 상한을 우회하지 못하게 한다(아래에서 실제 검색 여부에 따라 정산).
+  const toolsAttached = Boolean(options.tools && options.tools.length > 0)
+  const groundingReserve = toolsAttached ? searchGroundingFeeUsd() : 0
+  const reservation = await reserveBudget(userId, feature, groundingReserve)
   let settled = false
   try {
     const result = await doCallGeminiWithRetry(apiKey, contents, timeoutMs, options)
     const inputTokens = result.data?.usageMetadata?.promptTokenCount ?? 0
     const outputTokens = result.data?.usageMetadata?.candidatesTokenCount ?? 0
     const totalTokens = result.data?.usageMetadata?.totalTokenCount ?? inputTokens + outputTokens
-    const costUsd = estimateCostUsd(inputTokens, outputTokens)
+    // 실제로 검색이 일어났을 때만(webSearchQueries가 비어있지 않을 때만)
+    // 그라운딩 추가 과금을 비용에 반영한다 — 도구를 함께 보냈지만
+    // 모델이 검색하지 않았으면 추가 비용이 발생하지 않는다.
+    const searched = Boolean(result.data?.candidates?.[0]?.groundingMetadata?.webSearchQueries?.length)
+    const groundingCostUsd = searched ? searchGroundingFeeUsd() : 0
+    const costUsd = estimateCostUsd(inputTokens, outputTokens) + groundingCostUsd
     // 실패 응답(4xx 등)은 Gemini가 실제로 토큰을 거의/전혀 소모하지
     // 않았을 가능성이 높지만, 그래도 usageMetadata가 있으면(일부 429도
     // 토큰을 보고하는 경우가 있음) 실제 값을 그대로 기록한다 — 과소
     // 집계보다 과대 집계가 비용 안전장치 목적상 더 안전하다.
     await recordAiUsageEvent({ userId, feature, model: GEMINI_MODEL, inputTokens, outputTokens, totalTokens, costUsd })
-    await settleBudget(reservation, costUsd - perCallReserveUsd())
+    await settleBudget(reservation, costUsd - (perCallReserveUsd() + groundingReserve))
     settled = true
     return result
   } finally {
     if (!settled) {
       // Gemini 호출 자체가 끝까지 실패해 던져진 경우 — 실제 비용은
-      // 0이므로 예약해 둔 추정치를 그대로 환불한다.
-      await settleBudget(reservation, -perCallReserveUsd()).catch((err) => {
+      // 0이므로 예약해 둔 추정치(그라운딩 예약 포함)를 그대로 환불한다.
+      await settleBudget(reservation, -(perCallReserveUsd() + groundingReserve)).catch((err) => {
         console.error('[ai-usage] failed to refund budget reservation after a failed Gemini call', err)
       })
     }
