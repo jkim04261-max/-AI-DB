@@ -1,5 +1,6 @@
 import { AGE_TIER_LABEL, type AgeTier } from './characterAge'
 import { estimateCostUsd, perCallReserveUsd, recordAiUsageEvent, reserveBudget, settleBudget } from './aiUsage'
+import { buildCurrentDateSystemInstruction } from './currentDateContext'
 
 // Overridable via env for whichever model the account currently has access
 // to. `gemini-2.5-flash-lite` (and the `gemini-flash-latest` alias, which
@@ -306,6 +307,11 @@ export async function getGeminiReply(
 
   const timeoutMs = attachments && attachments.length > 0 ? IMAGE_REQUEST_TIMEOUT_MS : TEXT_REQUEST_TIMEOUT_MS
   const { status, data } = await callGeminiWithRetry(apiKey, contents, timeoutMs, {
+    // 지시서(AI 현재 날짜·연도 자동 인식): 매 호출마다 지금 이 순간의
+    // 한국 날짜·시각을 다시 계산해 넘긴다 — 고정된 날짜를 저장해두지
+    // 않으므로 서버가 켜져 있는 한 연도가 바뀌어도 코드 수정 없이
+    // 자동으로 반영된다.
+    systemInstruction: buildCurrentDateSystemInstruction(),
     usage: usageContext ? { userId: usageContext.userId, feature: usageContext.feature || 'chat' } : undefined,
   })
 
