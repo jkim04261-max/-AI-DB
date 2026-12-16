@@ -79,46 +79,61 @@ export default function ChatPage() {
 
   return (
     <div className="mx-auto flex h-[calc(100svh-57px)] max-w-3xl flex-col px-4 lg:h-[calc(100svh-65px)]">
-      <div className="flex-1 overflow-y-auto py-6">
-        <div className="relative mb-4 flex items-center justify-between gap-2">
-          <h1 className="truncate text-lg font-bold text-slate-900">{chat.title}</h1>
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-label="대화 메뉴"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-          >
-            <MoreHorizontal size={18} />
-          </button>
+      <div className="relative mb-2 flex shrink-0 items-center justify-between gap-2 pt-6">
+        <h1 className="truncate text-lg font-bold text-slate-900">{chat.title}</h1>
+        <button
+          type="button"
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-label="대화 메뉴"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+        >
+          <MoreHorizontal size={18} />
+        </button>
 
-          {menuOpen && (
-            <div className="absolute inset-0 z-30" onClick={() => setMenuOpen(false)}>
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-9 w-40 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl"
+        {menuOpen && (
+          <div className="absolute inset-0 z-30" onClick={() => setMenuOpen(false)}>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute right-0 top-9 w-40 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false)
+                  setDeleteError(null)
+                  setConfirmOpen(true)
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-red-500 hover:bg-red-50"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setDeleteError(null)
-                    setConfirmOpen(true)
-                  }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-red-500 hover:bg-red-50"
-                >
-                  <Trash2 size={14} />
-                  대화 삭제
-                </button>
-              </div>
+                <Trash2 size={14} />
+                대화 삭제
+              </button>
             </div>
-          )}
-        </div>
-
-        {chat.messages.length === 0 && !isPending && (
-          <p className="text-sm text-slate-400">메시지를 입력해서 대화를 시작해보세요.</p>
+          </div>
         )}
+      </div>
 
-        <div className="flex flex-col gap-4">
+      {chat.messages.length === 0 && !isPending ? (
+        // 지시서(새 대화 화면 레이아웃 개선): 메시지가 0개인 초기
+        // 화면은 상단 정렬 대신 입력창과의 사이 공간에 중앙 정렬된
+        // 빈 상태 안내를 보여준다 — 대화가 시작되면(메시지가 1개라도
+        // 생기면) 아래 분기로 전환되어 기존 상단 정렬 목록으로 돌아간다.
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+          <img
+            src="/assets/logo.png"
+            alt="누리AI"
+            width={56}
+            height={56}
+            className="h-14 w-14 rounded-full object-cover"
+          />
+          <div>
+            <p className="text-base font-semibold text-slate-700">누리AI와 대화를 시작해보세요</p>
+            <p className="mt-1 text-sm text-slate-400">궁금한 것을 무엇이든 물어보세요</p>
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto py-2">
+          <div className="flex flex-col gap-4">
           {chat.messages.map((msg, i) => (
             <div
               key={i}
@@ -222,8 +237,9 @@ export default function ChatPage() {
               </div>
             </div>
           )}
+          </div>
         </div>
-      </div>
+      )}
 
       {attachError && <p className="mb-2 text-xs text-red-500">{attachError}</p>}
 

@@ -163,4 +163,54 @@ test.describe('chat', () => {
     await expect(page.getByText('저장된 질문')).toBeVisible()
     await expect(page.getByText('저장된 답변')).toBeVisible()
   })
+
+  // 지시서(긴급 버그 수정 1번 "새 대화 화면 레이아웃 개선"): 메시지가
+  // 0개인 새 대화는 상단에 붙은 안내 문구 대신, 입력창과의 사이에
+  // 중앙 정렬된 빈 상태(로고+환영 문구)를 보여준다. 메시지가 생기면
+  // 기존 상단 정렬 목록으로 전환된다.
+  test('a brand new conversation shows a centered empty state, which switches to the normal message list once a message exists', async ({ page }) => {
+    await failUnmockedApiCalls(page)
+    await mockMe(page, { user: USER })
+    await page.route('**/api/conversations', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversations: [{ id: 5, title: '새 대화', updated_at: new Date().toISOString() }] }) })
+    })
+    await page.route('**/api/conversations/5', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversation: { id: 5, title: '새 대화', messages: [] } }) })
+        return
+      }
+      if (route.request().method() === 'POST') {
+        const body = route.request().postDataJSON() as { text: string }
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            userMessage: { role: 'user', text: body.text, attachments: [] },
+            aiMessage: { role: 'ai', ai: 'Gemini', text: `모의 응답: ${body.text}`, error: false },
+          }),
+        })
+        return
+      }
+      await route.fallback()
+    })
+
+    await openChat(page, 5)
+
+    await expect(page.getByText('누리AI와 대화를 시작해보세요')).toBeVisible()
+    const emptyStateLogo = page.getByRole('img', { name: '누리AI', exact: true })
+    const logoBox = await emptyStateLogo.boundingBox()
+    const inputBox = await page.getByPlaceholder(/메시지를 입력하세요/).boundingBox()
+    // 로고가 화면 맨 위가 아니라 입력창 쪽으로 어느 정도 내려와(중앙
+    // 정렬) 있어야 한다 — 상단에 딱 붙어 있으면 레이아웃이 그대로인
+    // 것이므로 회귀로 간주한다.
+    expect(logoBox!.y).toBeGreaterThan(100)
+    expect(logoBox!.y).toBeLessThan(inputBox!.y)
+
+    await page.getByPlaceholder(/메시지를 입력하세요/).fill('안녕')
+    await page.getByRole('button', { name: '전송' }).click()
+
+    await expect(page.getByText('누리AI와 대화를 시작해보세요')).not.toBeVisible()
+    await expect(page.getByText('안녕', { exact: true })).toBeVisible()
+    await expect(page.getByText('모의 응답: 안녕')).toBeVisible()
+  })
 })

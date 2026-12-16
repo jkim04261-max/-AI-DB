@@ -66,6 +66,22 @@ export function isTossCheckoutAvailable(): boolean {
   return getTossClientKey() !== null
 }
 
+// 지시서(요금제 결제 버튼 오류 수정 — "명확한 오류 문구"): fetch 실패나
+// 스크립트 로드 실패 시 브라우저가 그대로 주는 기술적 영문 메시지
+// ("Failed to fetch", "NetworkError when attempting to fetch resource.")
+// 를 사용자에게 그대로 보여주지 않고 이해하기 쉬운 한국어 안내로
+// 바꾼다 — 실제 원인(차단된 리소스, 네트워크 단절 등)은 바뀌지 않고
+// 그대로 재시도하면 되므로 문구만 다듬는다.
+function toFriendlyCheckoutError(err: unknown): string {
+  if (err instanceof Error) {
+    if (/failed to fetch|networkerror|load failed/i.test(err.message) || err.message === 'TOSS_SDK_LOAD_FAILED') {
+      return '결제 서버에 연결하지 못했어요. 네트워크 상태를 확인한 뒤 다시 시도해주세요.'
+    }
+    return err.message
+  }
+  return '결제를 시작하지 못했어요.'
+}
+
 export function useTossCheckout() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -136,7 +152,7 @@ export function useTossCheckout() {
       // loading을 되돌린다.
       setLoading(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '결제를 시작하지 못했어요.')
+      setError(toFriendlyCheckoutError(err))
       setLoading(false)
       if (createdOrderNo) {
         // best-effort — 이 요청이 실패해도 30분 뒤 서버의 만료 처리가

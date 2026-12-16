@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Sparkles } from 'lucide-react'
+import { useAuth } from '../context/AuthContext'
 
 // 지시서(누리AI 플랫폼 1차 개발 — 회원가입 및 로그인 이메일 확장 3번
 // "이메일 소유권 인증 필수"): 인증 메일의 링크가 여는 화면 —
@@ -9,6 +10,7 @@ import { Sparkles } from 'lucide-react'
 // 제출한다는 점만 다르다.
 export default function VerifyEmailPage() {
   const navigate = useNavigate()
+  const { refreshUser } = useAuth()
   const [searchParams] = useSearchParams()
   const token = searchParams.get('token') ?? ''
   const [status, setStatus] = useState<'checking' | 'done' | 'error'>(token ? 'checking' : 'error')
@@ -30,12 +32,15 @@ export default function VerifyEmailPage() {
           throw new Error(data.error || '이메일을 인증하는 중 오류가 발생했어요.')
         }
         setStatus('done')
+        // 재로그인 없이도 마이페이지의 "이메일 미인증" 배지와 채팅
+        // 접근 제한이 바로 풀리도록 세션 상태를 다시 불러온다.
+        refreshUser().catch(() => {})
       })
       .catch((err) => {
         setStatus('error')
         setError(err instanceof Error ? err.message : '이메일을 인증하는 중 오류가 발생했어요.')
       })
-  }, [token])
+  }, [token, refreshUser])
 
   return (
     <div className="mx-auto flex max-w-sm flex-col items-center gap-6 px-4 py-14">
