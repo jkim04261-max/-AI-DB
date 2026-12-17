@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { failUnmockedApiCalls, mockMe, mockEmptyCharacters } from './fixtures/mock-api'
+import { failUnmockedApiCalls, mockMe, mockEmptyCharacters, openChat } from './fixtures/mock-api'
 
 // Runs only under the `mobile-chromium` project (see playwright.config.ts),
 // which uses a phone-sized viewport/UA via devices['Pixel 7'].
@@ -147,4 +147,29 @@ test('the opening profile screen fits a phone width with no horizontal scroll', 
     clientWidth: document.documentElement.clientWidth,
   }))
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+})
+
+// 지시서(PR #206 DOCX 첨부 실패 긴급 수정 — 모바일 회귀): 모바일
+// 뷰포트(Pixel 7)에서도 DOCX 첨부가 데스크톱과 동일하게 동작하는지
+// 확인한다.
+test('attaching a DOCX file works on a phone-width viewport, including when the MIME type is empty', async ({ page }) => {
+  await failUnmockedApiCalls(page)
+  await mockMe(page, { user: USER })
+  await page.route('**/api/conversations', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversations: [{ id: 30, title: 'mobile attach test', updated_at: new Date().toISOString() }] }) })
+  })
+  await page.route('**/api/conversations/30', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversation: { id: 30, title: 'mobile attach test', messages: [] } }) })
+      return
+    }
+    await route.fallback()
+  })
+
+  await openChat(page, 30)
+
+  await page.locator('input[type="file"]').setInputFiles([{ name: 'contract.docx', mimeType: '', buffer: Buffer.alloc(1024, 1) }])
+
+  await expect(page.getByRole('img', { name: 'contract.docx' })).toBeVisible()
+  await expect(page.getByText('(1/10)')).toBeVisible()
 })

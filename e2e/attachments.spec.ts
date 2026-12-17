@@ -117,6 +117,40 @@ test.describe('attachments', () => {
     await expect(page.getByText('(1/10)')).toBeVisible()
   })
 
+  test('a DOCX file is accepted even when the browser reports an empty MIME type (observed on some Windows Chrome setups)', async ({ page }) => {
+    await openChatWithEmptyConversation(page, 18)
+
+    // Windows Chrome에서 OS의 파일 형식 연결 설정에 따라 .docx의
+    // File.type이 빈 문자열로 보고되는 경우가 있었다 — 그 증상을 그대로
+    // 재현한다(지시서: "허용 파일 형식 오류 메시지가 나타남").
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: 'contract.docx', mimeType: '', buffer: Buffer.alloc(1024, 1) },
+    ])
+
+    await expect(page.getByText('PNG, JPEG, WEBP, GIF 이미지, PDF, TXT 또는 Word(.docx) 파일만')).toHaveCount(0)
+    await expect(page.getByRole('img', { name: 'contract.docx' })).toBeVisible()
+    await expect(page.getByText('(1/10)')).toBeVisible()
+  })
+
+  test('a DOCX file reported with the generic application/octet-stream MIME type is also accepted (another real-world Windows variant)', async ({ page }) => {
+    await openChatWithEmptyConversation(page, 19)
+
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: 'report.docx', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1024, 1) },
+    ])
+
+    await expect(page.getByRole('img', { name: 'report.docx' })).toBeVisible()
+    await expect(page.getByText('(1/10)')).toBeVisible()
+  })
+
+  test('the file picker accept attribute lists .docx by extension too, not just the MIME type (Windows file-type filter reliability)', async ({ page }) => {
+    await openChatWithEmptyConversation(page, 20)
+
+    const accept = await page.locator('input[type="file"]').getAttribute('accept')
+    expect(accept).toContain('.docx')
+    expect(accept).toContain('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+  })
+
   test('mixing images and a PDF in one message works, and removing the PDF frees its slot', async ({ page }) => {
     await openChatWithEmptyConversation(page, 16)
 
