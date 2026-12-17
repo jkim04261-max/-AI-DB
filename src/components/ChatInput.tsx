@@ -8,10 +8,11 @@ import {
 } from 'react'
 import { AlertCircle, ArrowRight, FileText, Mic, Paperclip, X } from 'lucide-react'
 import {
-  ALLOWED_ATTACHMENT_TYPES,
+  ALLOWED_ATTACHMENT_ACCEPT,
   MAX_ATTACHMENT_BYTES,
   MAX_FILE_COUNT,
   MAX_TOTAL_ATTACHMENT_BYTES,
+  resolveAttachmentMimeType,
 } from '../lib/attachments'
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition'
 
@@ -75,7 +76,7 @@ export default function ChatInput({ onSendMessage, isLoading }: ChatInputProps) 
     if (newFiles.length === 0) return
 
     const validFiles = newFiles.filter((file) => {
-      if (!ALLOWED_ATTACHMENT_TYPES.includes(file.type)) {
+      if (!resolveAttachmentMimeType(file)) {
         setErrorMsg('PNG, JPEG, WEBP, GIF 이미지, PDF, TXT 또는 Word(.docx) 파일만 첨부할 수 있어요.')
         return false
       }
@@ -233,7 +234,7 @@ export default function ChatInput({ onSendMessage, isLoading }: ChatInputProps) 
           ref={fileInputRef}
           type="file"
           multiple
-          accept={ALLOWED_ATTACHMENT_TYPES.join(',')}
+          accept={ALLOWED_ATTACHMENT_ACCEPT}
           onChange={handleFileChange}
           className="hidden"
           disabled={isLoading || selected.length >= MAX_FILE_COUNT}
