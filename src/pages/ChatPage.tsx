@@ -5,6 +5,7 @@ import { upload } from '@vercel/blob/client'
 import { useChats } from '../context/ChatContext'
 import { useAuth } from '../context/AuthContext'
 import type { ChatAttachment } from '../data/chats'
+import { resolveAttachmentMimeType } from '../lib/attachments'
 import MarkdownMessage from '../components/MarkdownMessage'
 import ChatInput from '../components/ChatInput'
 
@@ -46,6 +47,13 @@ export default function ChatPage() {
             upload(`chat/${chat.id}/${Date.now()}-${file.name}`, file, {
               access: 'public',
               handleUploadUrl: '/api/blob/upload',
+              // 지시서(PR #206 DOCX 첨부 실패 긴급 수정): Windows Chrome이
+              // 일부 파일(특히 .docx)에 빈 문자열이나 예상과 다른
+              // file.type을 보고하는 경우가 있어, 브라우저가 알려준 값을
+              // 그대로 믿지 않고 확장자까지 함께 고려해 보강한 MIME
+              // 타입을 명시적으로 넘긴다 — 넘기지 않으면 @vercel/blob이
+              // file.type을 그대로 저장해 같은 문제가 반복된다.
+              contentType: resolveAttachmentMimeType(file) ?? file.type,
             }),
           ),
         )
