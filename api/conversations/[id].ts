@@ -15,6 +15,7 @@ import {
   type GeminiImageAttachment,
 } from '../_lib/gemini'
 import { AiBudgetExceededError } from '../_lib/aiUsage'
+import { prepareMemory, saveMemorySafely } from '../_lib/memory'
 import {
   DAILY_QUESTION_LIMIT,
   ensureDailyUsageTable,
@@ -542,13 +543,14 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
       `
     }
 
+    const memory = await prepareMemory(userId, id, incomingAttachments.length ? '' : messageText)
     let replyText: string
     let sources: GroundingSource[] | null = null
     let isError = false
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
       const documentContext = await fetchDocumentContext(incomingAttachments)
-      const reply = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' }, documentContext)
+      const reply = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' }, documentContext, memory.recalled)
       replyText = reply.text
       sources = reply.sources
     } catch (err) {
@@ -566,6 +568,8 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
       VALUES (${id}, 'ai', 'Gemini', ${replyText}, ${isError}, ${sources ? JSON.stringify(sources) : null})
     `
     await sql`UPDATE conversations SET updated_at = now() WHERE id = ${id}`
+
+    if (!isError) await saveMemorySafely(userId, id, userMessageId, memory.revision, messageText)
 
     const responseBody: {
       userMessage: { role: 'user'; text: string; attachments: IncomingAttachment[] }
@@ -665,6 +669,7 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
       name: a.name ?? '',
     }))
 
+    const memory = await prepareMemory(userId, id, incomingAttachments.length ? '' : userMessage.content)
     let replyText: string
     let sources: GroundingSource[] | null = null
     let isError = false
@@ -677,6 +682,7 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
         imageAttachments,
         { userId, feature: 'chat' },
         documentContext,
+        memory.recalled,
       )
       replyText = reply.text
       sources = reply.sources
@@ -693,6 +699,8 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
       WHERE id = ${lastMessage.id}
     `
     await sql`UPDATE conversations SET updated_at = now() WHERE id = ${id}`
+
+    if (!isError) await saveMemorySafely(userId, id, userMessage.id, memory.revision, userMessage.content)
 
     const responseBody: {
       aiMessage: { role: 'ai'; ai: string; text: string; error: boolean; sources: GroundingSource[] | null }
