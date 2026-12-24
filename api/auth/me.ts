@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { getSessionUser } from '../_lib/auth'
-import { ensureUsersTable, ensureUserIdentitiesTable, sql } from '../_lib/db'
+import { ensureUsersTable, ensureUserIdentitiesTable, sql, memoryPreviewConnectionString } from '../_lib/db'
 import { DAILY_QUESTION_LIMIT, getRemainingQuestions, isDailyLimitEnabled } from '../_lib/dailyLimit'
 import { isNaverLoginConfigured } from '../_lib/naverOAuth'
 import { isKakaoLoginConfigured } from '../_lib/kakaoOAuth'
@@ -204,7 +204,7 @@ async function handleMemoryPreviewCheck(req: VercelRequest, res: VercelResponse)
     return res.status(400).json({ error: 'Expected Neon endpoint ID required' })
   }
   try {
-    const hostname = new URL(process.env.POSTGRES_URL ?? '').hostname
+    const hostname = new URL(memoryPreviewConnectionString()).hostname
     const targetMatches = hostname.endsWith('.neon.tech') &&
       hostname.split('.')[0].replace(/-pooler$/, '') === endpoint
     if (!targetMatches) return res.status(200).json({ targetMatches, schemaReady: false })

@@ -1,4 +1,39 @@
-import { sql } from '@vercel/postgres'
+import { sql as defaultSql, createPool } from '@vercel/postgres'
+
+// Temporary isolation for the memory PR's schema-only Preview DB.
+// Fail closed: never fall back to an integration-provisioned or production DB.
+const isolatedMemoryPreview = process.env.VERCEL_ENV === 'preview' &&
+  process.env.VERCEL_GIT_COMMIT_REF === 'feat/nuri-memory-rag-20261224'
+
+export function memoryPreviewConnectionString() {
+  const value = process.env.NURI_TEST_POSTGRES_URL
+  if (!value) throw new Error('Memory Preview DB not configured')
+  const url = new URL(value)
+  if (url.protocol !== 'postgresql:' ||
+      !url.hostname.endsWith('.neon.tech') ||
+      url.hostname.split('.')[0] !== 'ep-royal-mouse-avtv9xzm-pooler' ||
+      url.pathname !== '/neondb') {
+    throw new Error('Incorrect isolated Memory Preview DB destination')
+  }
+  return value
+}
+
+let isolatedPool: ReturnType<typeof createPool> | undefined
+function getIsolatedPool() {
+  return isolatedPool ??= createPool({ connectionString: memoryPreviewConnectionString() })
+}
+const sql = isolatedMemoryPreview ? new Proxy(defaultSql, {
+  apply(_target, _thisArg, args) {
+    const pool = getIsolatedPool()
+    return Reflect.apply(pool.sql, pool, args)
+  },
+  get(_target, prop) {
+    const pool = getIsolatedPool()
+    const value = Reflect.get(pool, prop)
+    return typeof value === 'function' ? value.bind(pool) : value
+  },
+}) : defaultSql
+
 
 let usersTableReady: Promise<unknown> | null = null
 
