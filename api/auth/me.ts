@@ -16,6 +16,7 @@ import {
 } from '../_lib/billing'
 import { isTossPaymentsConfigured, isTossTestMode } from '../_lib/tossPayments'
 import { tooManyRecentHits, recordHit, clientIp } from '../_lib/rateLimit'
+import { getMemoryPreference, setMemoryPreference, memoryAvailable } from '../_lib/memory'
 
 // 지시서(누리AI PR #188 — PG 테스트 결제 연동): api/auth/login.ts의
 // naver/kakao/google와 완전히 같은 이유(Vercel Hobby 플랜 서버리스
@@ -168,8 +169,31 @@ async function handleBillingOrders(req: VercelRequest, res: VercelResponse) {
 // 다시 발급하지 않고 바로 반영되려면 매번 DB에서 읽어야 한다) — 이
 // 엔드포인트에서만 별도로 조회한다. getSessionUser 자체의 반환 모양은
 // 바꾸지 않는다(다른 호출부가 아주 많아 위험도가 높다).
+async function handleMemoryPreference(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'no-store')
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' })
+  }
+  const session = await getSessionUser(req)
+  if (!session) return res.status(401).json({ error: '로그인이 필요해요.' })
+  try {
+    if (req.method === 'GET') return res.status(200).json(await getMemoryPreference(session.sub))
+    if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+      return res.status(415).json({ error: 'JSON 요청이 필요해요.' })
+    }
+    const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled
+    if (typeof enabled !== 'boolean') return res.status(400).json({ error: '기억 설정을 확인해주세요.' })
+    if (enabled && !memoryAvailable()) return res.status(503).json({ error: '장기기억 기능은 아직 준비 중이에요.' })
+    return res.status(200).json(await setMemoryPreference(session.sub, enabled))
+  } catch {
+    console.warn('[memory] settings unavailable')
+    return res.status(503).json({ error: '장기기억 설정을 처리하지 못했어요.' })
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const action = typeof req.query?.action === 'string' ? req.query.action : undefined
+  if (action === 'memory') return handleMemoryPreference(req, res)
   if (action === 'billing-checkout') return handleBillingCheckout(req, res)
   if (action === 'billing-confirm') return handleBillingConfirm(req, res)
   if (action === 'billing-cancel') return handleBillingCancel(req, res)
