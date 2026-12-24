@@ -191,8 +191,47 @@ async function handleMemoryPreference(req: VercelRequest, res: VercelResponse) {
   }
 }
 
+// Temporary read-only verification for this PR's Preview deployment only.
+async function handleMemoryPreviewCheck(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'no-store')
+  if (process.env.VERCEL_ENV !== 'preview' ||
+      process.env.VERCEL_GIT_COMMIT_REF !== 'feat/nuri-memory-rag-20261224') {
+    return res.status(404).json({ error: 'Not found' })
+  }
+  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  const endpoint = req.query.endpoint
+  if (typeof endpoint !== 'string' || !/^ep-[a-z0-9-]{1,100}$/.test(endpoint)) {
+    return res.status(400).json({ error: 'Expected Neon endpoint ID required' })
+  }
+  try {
+    const hostname = new URL(process.env.POSTGRES_URL ?? '').hostname
+    const targetMatches = hostname.endsWith('.neon.tech') &&
+      hostname.split('.')[0].replace(/-pooler$/, '') === endpoint
+    if (!targetMatches) return res.status(200).json({ targetMatches, schemaReady: false })
+    const result = await sql<{ ready: boolean }>`
+      SELECT (
+        to_regclass('public.nuri_memory_preferences') IS NOT NULL
+        AND to_regclass('public.nuri_memories_message_idx') IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM pg_attribute
+          WHERE attrelid = to_regclass('public.nuri_memories')
+            AND attname = 'embedding' AND NOT attisdropped
+            AND format_type(atttypid, atttypmod) = 'vector(768)'
+        )
+      ) AS ready
+    `
+    return res.status(200).json({
+      targetMatches, schemaReady: result.rows[0]?.ready === true,
+      memoryEnabled: memoryAvailable(),
+    })
+  } catch {
+    return res.status(503).json({ error: 'Preview database check failed' })
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const action = typeof req.query?.action === 'string' ? req.query.action : undefined
+  if (action === 'memory-preview-check') return handleMemoryPreviewCheck(req, res)
   if (action === 'memory') return handleMemoryPreference(req, res)
   if (action === 'billing-checkout') return handleBillingCheckout(req, res)
   if (action === 'billing-confirm') return handleBillingConfirm(req, res)
