@@ -22,17 +22,18 @@ let isolatedPool: ReturnType<typeof createPool> | undefined
 function getIsolatedPool() {
   return isolatedPool ??= createPool({ connectionString: memoryPreviewConnectionString() })
 }
-const sql = isolatedMemoryPreview ? new Proxy(defaultSql, {
-  apply(_target, _thisArg, args) {
+const sql = new Proxy(defaultSql, {
+  apply(_target, thisArg, args) {
+    if (!isolatedMemoryPreview) return Reflect.apply(defaultSql, thisArg, args)
     const pool = getIsolatedPool()
     return Reflect.apply(pool.sql, pool, args)
   },
   get(_target, prop) {
-    const pool = getIsolatedPool()
+    const pool = isolatedMemoryPreview ? getIsolatedPool() : defaultSql
     const value = Reflect.get(pool, prop)
     return typeof value === 'function' ? value.bind(pool) : value
   },
-}) : defaultSql
+})
 
 
 let usersTableReady: Promise<unknown> | null = null
