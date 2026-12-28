@@ -5,12 +5,18 @@ async function run() {
   const mock = require('./setup-postgres-mock.cjs')
   mock.reset()
   const oldFetch = global.fetch
-  const keys = ['VERCEL_ENV','NURI_SOLAR_PREVIEW_ENABLED','NURI_SOLAR_PREVIEW_USER_IDS','UPSTAGE_API_KEY','GEMINI_API_KEY','AI_MONTHLY_BUDGET_USD','AI_PER_CALL_RESERVE_USD']
+  const keys = ['VERCEL_ENV','NURI_SOLAR_PREVIEW_ENABLED','NURI_SOLAR_PREVIEW_USER_IDS','UPSTAGE_API_KEY','GEMINI_API_KEY','AI_MONTHLY_BUDGET_USD','AI_PER_CALL_RESERVE_USD','NURI_TEST_POSTGRES_URL']
   const prior = Object.fromEntries(keys.map(k => [k, process.env[k]]))
   Object.assign(process.env, {
     VERCEL_ENV: 'preview', NURI_SOLAR_PREVIEW_ENABLED: 'true',
     NURI_SOLAR_PREVIEW_USER_IDS: '2', UPSTAGE_API_KEY: 'test-only',
     GEMINI_API_KEY: 'test-only', AI_MONTHLY_BUDGET_USD: '10', AI_PER_CALL_RESERVE_USD: '0.01',
+    // 지시서(Solar Mini 4.5 Preview 안전성 검증): api/_lib/db.ts의
+    // isolatedMemoryPreview가 이제 브랜치 이름이 아니라
+    // NURI_SOLAR_PREVIEW_ENABLED 자체로 켜지므로(격리 우회 버그 수정),
+    // 이 테스트도 격리 DB 연결 문자열을 설정해줘야 한다 — 실제 호스트
+    // 이름은 db.ts가 검증하는 값과 맞춰야 한다.
+    NURI_TEST_POSTGRES_URL: 'postgresql://user:pass@ep-royal-mouse-avtv9xzm-pooler.us-east-1.aws.neon.tech/neondb',
   })
   const { callLLM, estimateSolarCostUsd } = bundle('api/_lib/llmRouter.ts')
   const usage = { userId: 2, feature: 'chat' }
