@@ -391,14 +391,14 @@ function sql(strings, ...values) {
   }
 
   if (has(text, 'INSERT INTO messages', 'ai_provider')) {
-    const [convId, content, isError, groundingSources] = values
+    const [convId, provider, content, isError, groundingSources] = values
     const id = state.nextMessageId++
     state.messages.push({
       id,
       conversation_id: convId,
       role: 'ai',
       content,
-      ai_provider: 'Gemini',
+      ai_provider: provider,
       is_error: isError,
       client_request_id: null,
       grounding_sources: groundingSources ?? null,
@@ -422,12 +422,13 @@ function sql(strings, ...values) {
   }
 
   if (has(text, 'UPDATE messages SET content')) {
-    const [content, isError, groundingSources, id] = values
+    const [content, isError, groundingSources, provider, id] = values
     const m = state.messages.find((m) => m.id === id)
     if (m) {
       m.content = content
       m.is_error = isError
       m.grounding_sources = groundingSources ?? null
+      m.ai_provider = provider
     }
     return Promise.resolve({ rows: [] })
   }

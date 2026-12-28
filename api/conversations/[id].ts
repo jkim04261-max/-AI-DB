@@ -11,9 +11,9 @@ import { getSessionUser, requireVerifiedEmail } from '../_lib/auth'
 import {
   GeminiApiError,
   GeminiConfigError,
-  getGeminiReply,
   type GeminiImageAttachment,
 } from '../_lib/gemini'
+import { callLLM, type ChatProvider } from '../_lib/llmRouter'
 import { AiBudgetExceededError } from '../_lib/aiUsage'
 import { prepareMemory, saveMemorySafely } from '../_lib/memory'
 import {
@@ -547,12 +547,14 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
     let replyText: string
     let sources: GroundingSource[] | null = null
     let isError = false
+    let provider: ChatProvider = 'Gemini'
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
       const documentContext = await fetchDocumentContext(incomingAttachments)
-      const reply = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' }, documentContext, memory.recalled)
+      const reply = await callLLM(messageText, history, imageAttachments, { userId, feature: 'chat' }, documentContext, memory.recalled, Boolean(memory.revision))
       replyText = reply.text
       sources = reply.sources
+      provider = reply.provider
     } catch (err) {
       isError = true
       replyText = resolveGeminiFailureMessage(err)
@@ -565,7 +567,7 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
 
     await sql`
       INSERT INTO messages (conversation_id, role, ai_provider, content, is_error, grounding_sources)
-      VALUES (${id}, 'ai', 'Gemini', ${replyText}, ${isError}, ${sources ? JSON.stringify(sources) : null})
+      VALUES (${id}, 'ai', ${provider}, ${replyText}, ${isError}, ${sources ? JSON.stringify(sources) : null})
     `
     await sql`UPDATE conversations SET updated_at = now() WHERE id = ${id}`
 
@@ -578,7 +580,7 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
       remaining?: number
     } = {
       userMessage: { role: 'user', text: messageText, attachments: incomingAttachments },
-      aiMessage: { role: 'ai', ai: 'Gemini', text: replyText, error: isError, sources },
+      aiMessage: { role: 'ai', ai: provider, text: replyText, error: isError, sources },
     }
     if (limitEnabled && reserved) {
       responseBody.dailyQuestionLimit = DAILY_QUESTION_LIMIT
@@ -673,19 +675,22 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
     let replyText: string
     let sources: GroundingSource[] | null = null
     let isError = false
+    let provider: ChatProvider = 'Gemini'
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
       const documentContext = await fetchDocumentContext(incomingAttachments)
-      const reply = await getGeminiReply(
+      const reply = await callLLM(
         userMessage.content,
         history,
         imageAttachments,
         { userId, feature: 'chat' },
         documentContext,
         memory.recalled,
+        Boolean(memory.revision),
       )
       replyText = reply.text
       sources = reply.sources
+      provider = reply.provider
     } catch (err) {
       isError = true
       replyText = resolveGeminiFailureMessage(err)
@@ -695,7 +700,7 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
     }
 
     await sql`
-      UPDATE messages SET content = ${replyText}, is_error = ${isError}, grounding_sources = ${sources ? JSON.stringify(sources) : null}
+      UPDATE messages SET content = ${replyText}, is_error = ${isError}, grounding_sources = ${sources ? JSON.stringify(sources) : null}, ai_provider = ${provider}
       WHERE id = ${lastMessage.id}
     `
     await sql`UPDATE conversations SET updated_at = now() WHERE id = ${id}`
@@ -707,7 +712,7 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
       dailyQuestionLimit?: number
       remaining?: number
     } = {
-      aiMessage: { role: 'ai', ai: 'Gemini', text: replyText, error: isError, sources },
+      aiMessage: { role: 'ai', ai: provider, text: replyText, error: isError, sources },
     }
     if (limitEnabled && reserved) {
       responseBody.dailyQuestionLimit = DAILY_QUESTION_LIMIT
