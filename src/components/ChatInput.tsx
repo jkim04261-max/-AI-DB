@@ -16,7 +16,12 @@ import {
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition'
 
 interface ChatInputProps {
-  onSendMessage: (text: string, files: File[]) => void
+  // 지시서(Solar Preview 이미지 첨부 오류 긴급 점검): 업로드가 실패하거나
+  // 멈추면 사용자가 입력한 질문·첨부 이미지를 그대로 잃어버리던 문제를
+  // 고치기 위해, 전송 성공 여부를 돌려받는다 — false(또는 로직상
+  // 실패로 간주되는 값)면 ChatInput이 text/selected를 지우지 않고 그대로
+  // 남겨 재시도할 수 있게 한다.
+  onSendMessage: (text: string, files: File[]) => void | boolean | Promise<void | boolean>
   isLoading: boolean
 }
 
@@ -148,13 +153,17 @@ export default function ChatInput({ onSendMessage, isLoading }: ChatInputProps) 
     setErrorMsg(null)
   }
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     const trimmed = text.trim()
     if ((!trimmed && selected.length === 0) || isLoading) return
 
     if (isListening) stopListening()
-    onSendMessage(trimmed, selected.map((s) => s.file))
+    const result = await onSendMessage(trimmed, selected.map((s) => s.file))
+    // false는 "업로드/전송 실패 — 사용자가 다시 시도할 수 있도록 입력을
+    // 그대로 남겨둬라"라는 명시적 신호다. undefined/true(기존 호출부가
+    // 그래왔듯 반환값이 없는 경우 포함)는 성공으로 간주해 그대로 비운다.
+    if (result === false) return
     selected.forEach((s) => URL.revokeObjectURL(s.previewUrl))
     setText('')
     setSelected([])
