@@ -5,6 +5,35 @@ import { getSessionUser, buildClearedSessionCookie } from '../_lib/auth'
 import { deleteAccountWithRetention, AccountNotFoundError } from '../_lib/accountDeletion'
 import { isTrustedBlobUrl, recordBlobDeletionEvent } from '../_lib/blobAudit'
 
+// 지시서(Preview 전용 Blob 저장소 연동): api/blob/upload.ts와 같은 조건·
+// 같은 원칙 — 격리된 Solar/장기기억 Preview에서는 테스트 전용 Blob
+// 토큰만 쓰고, 없으면 운영 토큰으로 넘어가지 않고 삭제 자체를 건너뛴다
+// (각 파일이 독립적으로 같은 판단을 하도록 일부러 중복한다 — 이
+// 저장소의 isAdminEmail 중복과 같은 이유).
+const isolatedBlobPreview = process.env.VERCEL_ENV === 'preview' &&
+  (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
+
+// nuri-preview-blob 저장소의 store id — api/blob/upload.ts와 동일(같은
+// 이유로 독립 중복). 실제 Vercel Store ID는 store_nYHXm88tFowSmp5T
+// (대소문자 섞임)이지만, 이 상수는 항상 소문자 기준값이고 토큰에서
+// 뽑은 storeId는 비교 전 .toLowerCase()한다 — api/blob/upload.ts의
+// 같은 주석 참고(URL 호스트는 이미 소문자로 내려오므로 그쪽은 그대로
+// 비교해도 된다).
+const EXPECTED_PREVIEW_BLOB_STORE_ID = 'nyhxm88tfowsmp5t'
+
+function extractBlobStoreIdFromReadWriteToken(token: string): string {
+  const [, , , storeId = ''] = token.split('_')
+  return storeId.toLowerCase()
+}
+
+function resolveBlobReadWriteToken(): string | undefined {
+  if (!isolatedBlobPreview) return process.env.NEW_READ_WRITE_TOKEN
+  const testToken = process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN
+  if (!testToken || !testToken.startsWith('vercel_blob_rw_')) return undefined
+  if (extractBlobStoreIdFromReadWriteToken(testToken) !== EXPECTED_PREVIEW_BLOB_STORE_ID) return undefined
+  return testToken
+}
+
 // Permanently deletes the signed-in user's account and all of their data.
 // The caller's identity comes only from the session cookie (session.sub) —
 // never from the request body — so this can only ever delete the account
@@ -62,9 +91,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const skippedUntrustedCount = allUrls.length - trustedUrls.length
     let deletedCount = 0
     let deletionFailed = false
-    if (trustedUrls.length > 0) {
+    const blobToken = resolveBlobReadWriteToken()
+    if (trustedUrls.length > 0 && isolatedBlobPreview && !blobToken) {
+      // 격리된 Preview인데 테스트 전용 Blob 토큰이 없다 — del()에 token을
+      // undefined로 넘기면 @vercel/blob이 자체적으로 BLOB_READ_WRITE_TOKEN
+      // 환경변수를 찾아 운영 저장소로 조용히 넘어갈 수 있으므로, 아예
+      // del()을 호출하지 않고 "실패"로 집계한다(계정 자체 삭제는 이미
+      // 끝난 뒤이므로 전체 탈퇴 처리는 막지 않는다).
+      console.error('[api/account/delete] isolated preview Blob store not configured — skipping blob cleanup')
+      deletionFailed = true
+    } else if (trustedUrls.length > 0) {
       try {
-        await del(trustedUrls, { token: process.env.NEW_READ_WRITE_TOKEN })
+        await del(trustedUrls, { token: blobToken })
         deletedCount = trustedUrls.length
       } catch (err) {
         console.error('[api/account/delete] failed to delete blob files', err)

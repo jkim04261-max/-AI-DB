@@ -114,14 +114,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const appendAiReply = useCallback(
-    (id: string, text: string, error = false, sources?: ChatSource[]) => {
+    (id: string, text: string, error = false, sources?: ChatSource[], provider: ChatMessage['ai'] = 'Gemini') => {
       setChats((prev) =>
         prev.map((chat) =>
           chat.id === id
             ? {
                 ...chat,
                 time: '방금 전',
-                messages: [...chat.messages, { role: 'ai', ai: 'Gemini', text, error, sources }],
+                messages: [...chat.messages, { role: 'ai', ai: provider, text, error, sources }],
               }
             : chat,
         ),
@@ -176,7 +176,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           if (typeof data.remaining === 'number') {
             setRemainingQuestions(data.remaining)
           }
-          appendAiReply(id, data.aiMessage.text, data.aiMessage.error, data.aiMessage.sources)
+          appendAiReply(id, data.aiMessage.text, data.aiMessage.error, data.aiMessage.sources, data.aiMessage.ai)
         })
         .catch((err: Error) => appendAiReply(id, err.message, true))
         .finally(() => setPending(id, false))
@@ -188,7 +188,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // so a retry updates that bubble in place instead of stacking a new one
   // below it — matching the server, which updates the same message row.
   const replaceLastAiReply = useCallback(
-    (id: string, text: string, error = false, sources?: ChatSource[]) => {
+    (id: string, text: string, error = false, sources?: ChatSource[], provider: ChatMessage['ai'] = 'Gemini') => {
       setChats((prev) =>
         prev.map((chat) =>
           chat.id === id
@@ -197,7 +197,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 time: '방금 전',
                 messages: [
                   ...chat.messages.slice(0, -1),
-                  { role: 'ai', ai: 'Gemini', text, error, sources },
+                  { role: 'ai', ai: provider, text, error, sources },
                 ],
               }
             : chat,
@@ -238,7 +238,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           if (typeof data.remaining === 'number') {
             setRemainingQuestions(data.remaining)
           }
-          replaceLastAiReply(id, data.aiMessage.text, data.aiMessage.error, data.aiMessage.sources)
+          replaceLastAiReply(id, data.aiMessage.text, data.aiMessage.error, data.aiMessage.sources, data.aiMessage.ai)
         })
         .catch((err: Error) => replaceLastAiReply(id, err.message, true))
         .finally(() => setPending(id, false))

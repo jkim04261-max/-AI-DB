@@ -1,9 +1,21 @@
 import { sql as defaultSql, createPool } from '@vercel/postgres'
 
-// Temporary isolation for the memory PR's schema-only Preview DB.
+// Temporary isolation for the memory/Solar pilot's schema-only Preview DB.
 // Fail closed: never fall back to an integration-provisioned or production DB.
+//
+// 지시서(Solar Mini 4.5 연동 및 Preview 안전성 검증): 이전 버전은 특정
+// 브랜치 이름(feat/nuri-memory-rag-20261224) 문자열과 정확히 일치할
+// 때만 격리를 켰다 — 브랜치 이름이 다르면(지금의
+// feat/nuri-solar-preview-20261228 포함) isolatedMemoryPreview가 false가
+// 되어, 이 Preview가 memory/Solar 기능을 켜고 있어도 조용히 기본
+// sql(= POSTGRES_URL, 운영 DB와 공유될 수 있음)로 빠져나가는 실제
+// 우회 경로였다. 브랜치 이름이 아니라 "이 Preview가 실제로 memory 또는
+// Solar 기능을 켰는가"로 판단하도록 바꿔, 어떤 브랜치에서 실행되든
+// 해당 기능이 켜져 있으면 격리가 반드시 적용되고, 설정이 잘못됐으면
+// (아래 memoryPreviewConnectionString이) 조용히 넘어가지 않고 예외를
+// 던진다.
 const isolatedMemoryPreview = process.env.VERCEL_ENV === 'preview' &&
-  process.env.VERCEL_GIT_COMMIT_REF === 'feat/nuri-memory-rag-20261224'
+  (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
 
 export function memoryPreviewConnectionString() {
   const value = process.env.NURI_TEST_POSTGRES_URL

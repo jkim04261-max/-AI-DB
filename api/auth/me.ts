@@ -194,8 +194,13 @@ async function handleMemoryPreference(req: VercelRequest, res: VercelResponse) {
 // Temporary read-only verification for this PR's Preview deployment only.
 async function handleMemoryPreviewCheck(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store')
+  // 지시서(Solar Mini 4.5 연동 및 Preview 안전성 검증): api/_lib/db.ts의
+  // isolatedMemoryPreview와 같은 이유로, 특정 브랜치 이름 하나만 허용하던
+  // 조건을 "이 Preview가 memory 또는 Solar 기능을 켰는가"로 통일한다 —
+  // 그래야 이 진단 엔드포인트가 다른 Preview 브랜치(지금의
+  // feat/nuri-solar-preview-20261228 포함)에서도 실제로 동작한다.
   if (process.env.VERCEL_ENV !== 'preview' ||
-      process.env.VERCEL_GIT_COMMIT_REF !== 'feat/nuri-memory-rag-20261224') {
+      (process.env.NURI_MEMORY_ENABLED !== 'true' && process.env.NURI_SOLAR_PREVIEW_ENABLED !== 'true')) {
     return res.status(404).json({ error: 'Not found' })
   }
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })

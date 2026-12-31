@@ -15,7 +15,7 @@ export interface ChatSource {
 export interface ChatMessage {
   role: 'user' | 'ai'
   text: string
-  ai?: 'Gemini' | 'GPT' | 'Claude' | 'DeepSeek'
+  ai?: 'Gemini' | 'Solar' | 'GPT' | 'Claude' | 'DeepSeek'
   error?: boolean
   attachments?: ChatAttachment[]
   sources?: ChatSource[]

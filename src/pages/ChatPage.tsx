@@ -34,36 +34,55 @@ export default function ChatPage() {
   const isPending = pendingIds.has(chat.id)
   const isBusy = isPending || isUploading
 
-  const handleSend = async (text: string, files: File[]) => {
-    if (isBusy) return
+  // 지시서(Solar Preview 이미지 첨부 오류 긴급 점검): Vercel Blob 업로드가
+  // 멈추거나 느려지면(토큰 설정 문제·네트워크 지연 등) upload()가 영영
+  // 끝나지 않아 isUploading이 계속 true로 남고, 입력창 전체가 영구히
+  // 비활성화되던 문제의 원인이었다 — 업로드마다 상한 시간을 두고, 그
+  // 시간을 넘기거나 실패하면 반드시 입력창을 다시 활성화한다.
+  const UPLOAD_TIMEOUT_MS = 20_000
+
+  const handleSend = async (text: string, files: File[]): Promise<boolean> => {
+    if (isBusy) return false
 
     let attachments: ChatAttachment[] | undefined
     if (files.length > 0) {
       setIsUploading(true)
       try {
         const uploaded = await Promise.all(
-          files.map((file) =>
-            upload(`chat/${chat.id}/${Date.now()}-${file.name}`, file, {
+          files.map((file) => {
+            const controller = new AbortController()
+            const timeout = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS)
+            return upload(`chat/${chat.id}/${Date.now()}-${file.name}`, file, {
               access: 'public',
               handleUploadUrl: '/api/blob/upload',
-            }),
-          ),
+              abortSignal: controller.signal,
+            }).finally(() => clearTimeout(timeout))
+          }),
         )
         attachments = uploaded.map((blob, i) => ({
           url: blob.url,
           mimeType: blob.contentType,
           name: files[i].name,
         }))
-      } catch {
-        setAttachError('파일 업로드에 실패했어요. 다시 시도해주세요.')
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === 'AbortError'
+        setAttachError(
+          isTimeout
+            ? '파일 업로드가 너무 오래 걸려요. 잠시 후 다시 시도해주세요.'
+            : '파일 업로드에 실패했어요. 다시 시도해주세요.',
+        )
         setIsUploading(false)
-        return
+        // 업로드가 끝까지 실패했으므로 전송 자체를 하지 않는다 — 입력한
+        // 질문과 선택한 파일은 ChatInput이 지우지 않고 그대로 남겨
+        // 사용자가 다시 시도할 수 있게 한다(false를 돌려줌).
+        return false
       }
       setAttachError(null)
       setIsUploading(false)
     }
 
     sendMessage(chat.id, text, attachments)
+    return true
   }
 
   // 지시서(문서 분석·PDF 처리·다운로드): AI 답변을 TXT로 내려받는다 —
