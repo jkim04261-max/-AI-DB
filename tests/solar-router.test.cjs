@@ -74,6 +74,23 @@ async function run() {
     process.env.AI_MONTHLY_BUDGET_USD = '0.001'
     await assert.rejects(callLLM('안녕', [], [], usage), /이번 달/)
     assert.deepEqual(calls, [])
+
+    // 지시서(Solar 및 장기기억 통합 검증) 2번: HTTP 오류 응답이 아니라
+    // 실제 네트워크 장애(fetch 자체가 거부/타임아웃으로 reject)일 때도
+    // Gemini로 자동 전환되는지 — 지금까지는 HTTP 503만 검증했고 fetch가
+    // 직접 throw하는 경로(실제 타임아웃·연결 끊김과 더 가까움)는
+    // 검증되지 않았다.
+    process.env.AI_MONTHLY_BUDGET_USD = '10'
+    calls = []
+    const fetchBeforeThrow = global.fetch
+    global.fetch = async (url, options) => {
+      if (String(url).includes('api.upstage.ai')) throw new Error('simulated network timeout')
+      return fetchBeforeThrow(url, options)
+    }
+    result = await callLLM('안녕', [], [], usage)
+    assert.equal(result.provider, 'Gemini', '실제 네트워크 장애(fetch 자체 reject)에도 Gemini로 자동 전환된다')
+    global.fetch = fetchBeforeThrow
+
     console.log('Solar preview routing assertions passed')
     return true
   } finally {
