@@ -69,11 +69,15 @@ async function run() {
     t.assert(res1.statusCode === 200, '일반 환경에서는 업로드 토큰 발급이 정상 처리된다')
     t.assert(handleUploadCalls.length === 1 && handleUploadCalls[0].token === 'vercel_blob_rw_prodStoreId_secret', '일반 환경에서는 운영 Blob 토큰을 그대로 쓴다')
 
-    // --- 2. 격리된 Solar Preview + 올바른 테스트 토큰: 테스트 토큰만
-    // 쓰고 운영 토큰은 전혀 건드리지 않는다 ---
+    // --- 2. 격리된 Solar Preview + 올바른 테스트 토큰(실제 Vercel이
+    // 발급하는 대로 대소문자가 섞인 storeId: nYHXm88tFowSmp5T): 테스트
+    // 토큰만 쓰고 운영 토큰은 전혀 건드리지 않는다. 이 대소문자 섞인
+    // 형태가 바로 실제 Preview에서 "Isolated preview Blob store token
+    // does not match the expected test store" 오류를 냈던 재현
+    // 케이스다 ---
     process.env.VERCEL_ENV = 'preview'
     process.env.NURI_SOLAR_PREVIEW_ENABLED = 'true'
-    process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_nyhxm88tfowsmp5t_placeholderSecret'
+    process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_nYHXm88tFowSmp5T_placeholderSecret'
     // api/_lib/db.ts의 isolatedMemoryPreview도 같은 조건으로 켜지므로
     // 격리 DB 연결 문자열도 맞춰줘야 getSessionUser가 통과한다.
     process.env.NURI_TEST_POSTGRES_URL = 'postgresql://user:pass@ep-royal-mouse-avtv9xzm-pooler.us-east-1.aws.neon.tech/neondb'
@@ -81,8 +85,8 @@ async function run() {
     const uploadHandler2 = require('./bundle.cjs').bundle('api/blob/upload.ts').default
     const res2 = mockRes()
     await uploadHandler2({ method: 'POST', headers: { cookie }, body: { type: 'blob.generate-client-token' } }, res2)
-    t.assert(res2.statusCode === 200, '격리 Preview + 올바른 테스트 토큰이면 정상 처리된다')
-    t.assert(handleUploadCalls.length === 1 && handleUploadCalls[0].token === 'vercel_blob_rw_nyhxm88tfowsmp5t_placeholderSecret', '격리 Preview에서는 운영 토큰이 아니라 테스트 전용 토큰만 쓴다')
+    t.assert(res2.statusCode === 200, '격리 Preview + 대소문자 섞인 실제 형태의 테스트 토큰이면 정상 처리된다(회귀 재현 — 대소문자 때문에 차단되면 안 됨)')
+    t.assert(handleUploadCalls.length === 1 && handleUploadCalls[0].token === 'vercel_blob_rw_nYHXm88tFowSmp5T_placeholderSecret', '격리 Preview에서는 운영 토큰이 아니라 테스트 전용 토큰(원래 대소문자 그대로)을 쓴다')
 
     // --- 3. 격리된 Solar Preview인데 테스트 토큰이 없다: 운영 토큰으로
     // 대체하지 않고 요청 자체를 차단한다(400) ---

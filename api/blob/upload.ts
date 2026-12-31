@@ -25,9 +25,14 @@ const MAX_UPLOAD_BYTES = 8 * 1024 * 1024 // 8MB
 const isolatedBlobPreview = process.env.VERCEL_ENV === 'preview' &&
   (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
 
-// nuri-preview-blob 저장소(Public, iad1)의 store id — 테스트 Blob
-// 호스트(nyhxm88tfowsmp5t.public.blob.vercel-storage.com)의 서브도메인
-// 부분과 정확히 같다.
+// nuri-preview-blob 저장소(Public, iad1)의 store id. 실제 Vercel
+// Store ID는 store_nYHXm88tFowSmp5T(대소문자 섞임)이지만, 토큰·URL
+// 비교는 모두 소문자로 정규화해서 한다 — URL 호스트는
+// nyhxm88tfowsmp5t.public.blob.vercel-storage.com처럼 항상 소문자로
+// 내려오고(URL 파서가 호스트명을 소문자화), 토큰에 박힌 storeId는
+// 원래 대소문자(nYHXm88tFowSmp5T)를 그대로 담고 있어 둘을 대소문자
+// 그대로 비교하면 항상 불일치한다. 이 상수는 항상 소문자 기준값이고,
+// 토큰에서 뽑은 storeId는 비교 전에 반드시 .toLowerCase()한다.
 const EXPECTED_PREVIEW_BLOB_STORE_ID = 'nyhxm88tfowsmp5t'
 
 // Vercel Blob의 RW 토큰은 'vercel_blob_rw_<storeId>_<secret>' 형식이고,
@@ -36,10 +41,13 @@ const EXPECTED_PREVIEW_BLOB_STORE_ID = 'nyhxm88tfowsmp5t'
 // node_modules/@vercel/blob/dist/chunk-YYMLUMXS.js의
 // `const [, , , storeId = ""] = token.split("_")`를 그대로 따른다).
 // 접두어만 맞는 "형식은 맞지만 다른 저장소"의 토큰을 막으려면 접두어
-// 검사만으로는 부족하고, 이 storeId까지 비교해야 한다.
+// 검사만으로는 부족하고, 이 storeId까지 비교해야 한다. 토큰 ID 검증
+// (대소문자 섞인 원문을 소문자로 정규화해 비교)과 URL 호스트 검증
+// (URL 파서가 이미 소문자로 내려주는 hostname을 그대로 비교)은 서로
+// 다른 입력 형태라 각각 다르게 다룬다 — 이 함수는 토큰 쪽만 맡는다.
 function extractBlobStoreIdFromReadWriteToken(token: string): string {
   const [, , , storeId = ''] = token.split('_')
-  return storeId
+  return storeId.toLowerCase()
 }
 
 // 격리 Preview에서 테스트 전용 Blob 토큰(NURI_TEST_BLOB_READ_WRITE_TOKEN)

@@ -14,12 +14,16 @@ const isolatedBlobPreview = process.env.VERCEL_ENV === 'preview' &&
   (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
 
 // nuri-preview-blob 저장소의 store id — api/blob/upload.ts와 동일(같은
-// 이유로 독립 중복).
+// 이유로 독립 중복). 실제 Vercel Store ID는 store_nYHXm88tFowSmp5T
+// (대소문자 섞임)이지만, 이 상수는 항상 소문자 기준값이고 토큰에서
+// 뽑은 storeId는 비교 전 .toLowerCase()한다 — api/blob/upload.ts의
+// 같은 주석 참고(URL 호스트는 이미 소문자로 내려오므로 그쪽은 그대로
+// 비교해도 된다).
 const EXPECTED_PREVIEW_BLOB_STORE_ID = 'nyhxm88tfowsmp5t'
 
 function extractBlobStoreIdFromReadWriteToken(token: string): string {
   const [, , , storeId = ''] = token.split('_')
-  return storeId
+  return storeId.toLowerCase()
 }
 
 function resolveBlobReadWriteToken(): string | undefined {

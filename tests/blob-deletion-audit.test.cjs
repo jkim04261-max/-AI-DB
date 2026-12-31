@@ -137,7 +137,10 @@ async function run() {
     process.env.VERCEL_ENV = 'preview'
     process.env.NURI_SOLAR_PREVIEW_ENABLED = 'true'
     delete process.env.NURI_MEMORY_ENABLED
-    process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_nyhxm88tfowsmp5t_placeholderSecret'
+    // 실제 Vercel이 발급하는 대로 storeId에 대소문자가 섞인 형태
+    // (nYHXm88tFowSmp5T) — 이게 바로 실제 Preview에서 삭제가 조용히
+    // 차단됐던 재현 케이스다.
+    process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_nYHXm88tFowSmp5T_placeholderSecret'
     // api/_lib/db.ts의 isolatedMemoryPreview도 같은 조건으로 켜지므로
     // (db.ts) 이 테스트도 격리 DB 연결 문자열을 맞춰줘야 한다.
     process.env.NURI_TEST_POSTGRES_URL = 'postgresql://user:pass@ep-royal-mouse-avtv9xzm-pooler.us-east-1.aws.neon.tech/neondb'
@@ -155,7 +158,7 @@ async function run() {
     const res7 = mockRes()
     await isolatedDeleteHandler({ method: 'DELETE', headers: { cookie: cookie7 } }, res7)
     t.assert(res7.statusCode === 200 && delCalls.length === 1, '격리 Preview에서도 신뢰된 URL은 삭제가 시도된다')
-    t.assert(delOptions[0].token === 'vercel_blob_rw_nyhxm88tfowsmp5t_placeholderSecret', '격리 Preview에서는 del()이 운영 토큰이 아니라 테스트 전용 토큰을 쓴다')
+    t.assert(delOptions[0].token === 'vercel_blob_rw_nYHXm88tFowSmp5T_placeholderSecret', '격리 Preview에서는 del()이 운영 토큰이 아니라 테스트 전용 토큰을 쓴다')
 
     // 테스트 토큰이 없으면 운영 토큰으로 넘어가지 않고 삭제 자체를
     // 건너뛴다(계정 삭제 자체는 여전히 성공해야 한다).
