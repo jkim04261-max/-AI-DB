@@ -52,13 +52,25 @@ interface IncomingAttachment {
   name: string
 }
 
+// 지시서(Preview 전용 Blob 저장소 연동 2차 검증): api/_lib/db.ts의
+// isolatedMemoryPreview와 같은 조건. 격리된 Solar/장기기억 Preview에서는
+// "운영 Blob 저장소 전체"가 아니라 테스트 전용 저장소 하나만 신뢰한다
+// — 혹시 DB(이미 격리돼 있음)에 운영 Blob URL이 어떤 경로로든 섞여
+// 들어오더라도, 이 Preview가 그 운영 파일을 가져오거나(Gemini 분석에
+// 포함시키거나) 삭제하지 못하도록 막는 이중 방어선이다.
+const isolatedBlobPreview = process.env.VERCEL_ENV === 'preview' &&
+  (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
+const ISOLATED_PREVIEW_BLOB_HOST = 'nyhxm88tfowsmp5t.public.blob.vercel-storage.com'
+
 // Only ever fetch attachment bytes from our own Vercel Blob store, never an
 // arbitrary client-supplied URL — otherwise an authenticated user could turn
 // this endpoint into an SSRF proxy against internal/private addresses.
 function isTrustedBlobUrl(url: string): boolean {
   try {
     const { protocol, hostname } = new URL(url)
-    return protocol === 'https:' && hostname.endsWith('.public.blob.vercel-storage.com')
+    if (protocol !== 'https:') return false
+    if (isolatedBlobPreview) return hostname === ISOLATED_PREVIEW_BLOB_HOST
+    return hostname.endsWith('.public.blob.vercel-storage.com')
   } catch {
     return false
   }

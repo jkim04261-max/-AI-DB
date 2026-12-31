@@ -25,8 +25,26 @@ const MAX_UPLOAD_BYTES = 8 * 1024 * 1024 // 8MB
 const isolatedBlobPreview = process.env.VERCEL_ENV === 'preview' &&
   (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
 
+// nuri-preview-blob 저장소(Public, iad1)의 store id — 테스트 Blob
+// 호스트(nyhxm88tfowsmp5t.public.blob.vercel-storage.com)의 서브도메인
+// 부분과 정확히 같다.
+const EXPECTED_PREVIEW_BLOB_STORE_ID = 'nyhxm88tfowsmp5t'
+
+// Vercel Blob의 RW 토큰은 'vercel_blob_rw_<storeId>_<secret>' 형식이고,
+// 어느 저장소에 접근하는지는 접두어가 아니라 이 storeId로 정해진다
+// (@vercel/blob 자신의 parseStoreIdFromReadWriteToken과 같은 파싱 —
+// node_modules/@vercel/blob/dist/chunk-YYMLUMXS.js의
+// `const [, , , storeId = ""] = token.split("_")`를 그대로 따른다).
+// 접두어만 맞는 "형식은 맞지만 다른 저장소"의 토큰을 막으려면 접두어
+// 검사만으로는 부족하고, 이 storeId까지 비교해야 한다.
+function extractBlobStoreIdFromReadWriteToken(token: string): string {
+  const [, , , storeId = ''] = token.split('_')
+  return storeId
+}
+
 // 격리 Preview에서 테스트 전용 Blob 토큰(NURI_TEST_BLOB_READ_WRITE_TOKEN)
-// 이 없거나 형식이 올바르지 않으면, 운영 토큰으로 조용히 대체하지 않고
+// 이 없거나, 형식이 올바르지 않거나, 형식은 맞지만 nuri-preview-blob이
+// 아닌 다른 저장소의 토큰이면, 운영 토큰으로 조용히 대체하지 않고
 // 업로드 토큰 발급 자체를 막는다(db.ts가 테스트 DB 연결 정보가 잘못되면
 // 운영 DB로 넘어가지 않고 차단하는 것과 같은 원칙). 토큰 값 자체는
 // 어디에도 출력하지 않는다.
@@ -35,6 +53,9 @@ function resolveBlobReadWriteToken(): string | undefined {
   const testToken = process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN
   if (!testToken || !testToken.startsWith('vercel_blob_rw_')) {
     throw new Error('Isolated preview Blob store not configured')
+  }
+  if (extractBlobStoreIdFromReadWriteToken(testToken) !== EXPECTED_PREVIEW_BLOB_STORE_ID) {
+    throw new Error('Isolated preview Blob store token does not match the expected test store')
   }
   return testToken
 }

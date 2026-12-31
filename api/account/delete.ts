@@ -13,10 +13,21 @@ import { isTrustedBlobUrl, recordBlobDeletionEvent } from '../_lib/blobAudit'
 const isolatedBlobPreview = process.env.VERCEL_ENV === 'preview' &&
   (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
 
+// nuri-preview-blob 저장소의 store id — api/blob/upload.ts와 동일(같은
+// 이유로 독립 중복).
+const EXPECTED_PREVIEW_BLOB_STORE_ID = 'nyhxm88tfowsmp5t'
+
+function extractBlobStoreIdFromReadWriteToken(token: string): string {
+  const [, , , storeId = ''] = token.split('_')
+  return storeId
+}
+
 function resolveBlobReadWriteToken(): string | undefined {
   if (!isolatedBlobPreview) return process.env.NEW_READ_WRITE_TOKEN
   const testToken = process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN
-  return testToken && testToken.startsWith('vercel_blob_rw_') ? testToken : undefined
+  if (!testToken || !testToken.startsWith('vercel_blob_rw_')) return undefined
+  if (extractBlobStoreIdFromReadWriteToken(testToken) !== EXPECTED_PREVIEW_BLOB_STORE_ID) return undefined
+  return testToken
 }
 
 // Permanently deletes the signed-in user's account and all of their data.

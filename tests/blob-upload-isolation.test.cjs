@@ -73,7 +73,7 @@ async function run() {
     // 쓰고 운영 토큰은 전혀 건드리지 않는다 ---
     process.env.VERCEL_ENV = 'preview'
     process.env.NURI_SOLAR_PREVIEW_ENABLED = 'true'
-    process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_testStoreId_secret'
+    process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_nyhxm88tfowsmp5t_placeholderSecret'
     // api/_lib/db.ts의 isolatedMemoryPreview도 같은 조건으로 켜지므로
     // 격리 DB 연결 문자열도 맞춰줘야 getSessionUser가 통과한다.
     process.env.NURI_TEST_POSTGRES_URL = 'postgresql://user:pass@ep-royal-mouse-avtv9xzm-pooler.us-east-1.aws.neon.tech/neondb'
@@ -82,7 +82,7 @@ async function run() {
     const res2 = mockRes()
     await uploadHandler2({ method: 'POST', headers: { cookie }, body: { type: 'blob.generate-client-token' } }, res2)
     t.assert(res2.statusCode === 200, '격리 Preview + 올바른 테스트 토큰이면 정상 처리된다')
-    t.assert(handleUploadCalls.length === 1 && handleUploadCalls[0].token === 'vercel_blob_rw_testStoreId_secret', '격리 Preview에서는 운영 토큰이 아니라 테스트 전용 토큰만 쓴다')
+    t.assert(handleUploadCalls.length === 1 && handleUploadCalls[0].token === 'vercel_blob_rw_nyhxm88tfowsmp5t_placeholderSecret', '격리 Preview에서는 운영 토큰이 아니라 테스트 전용 토큰만 쓴다')
 
     // --- 3. 격리된 Solar Preview인데 테스트 토큰이 없다: 운영 토큰으로
     // 대체하지 않고 요청 자체를 차단한다(400) ---
@@ -103,6 +103,16 @@ async function run() {
     const res4 = mockRes()
     await uploadHandler4({ method: 'POST', headers: { cookie }, body: { type: 'blob.generate-client-token' } }, res4)
     t.assert(res4.statusCode === 400 && handleUploadCalls.length === 0, '테스트 토큰 형식이 올바르지 않아도 운영 토큰으로 넘어가지 않고 차단된다')
+
+    // --- 5. 형식(vercel_blob_rw_...)은 올바르지만 nuri-preview-blob이
+    // 아닌 "다른" 저장소의 토큰이다: 접두어만으로는 통과하지만, storeId
+    // 비교에서 걸려 차단되어야 한다 ---
+    process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_someOtherStoreId_secret'
+    handleUploadCalls.length = 0
+    const uploadHandler5 = require('./bundle.cjs').bundle('api/blob/upload.ts').default
+    const res5 = mockRes()
+    await uploadHandler5({ method: 'POST', headers: { cookie }, body: { type: 'blob.generate-client-token' } }, res5)
+    t.assert(res5.statusCode === 400 && handleUploadCalls.length === 0, '형식은 맞지만 다른 저장소(someOtherStoreId)의 토큰은 접두어 검사만으로 통과하지 않고 storeId 비교에서 차단된다')
   } finally {
     for (const k of Object.keys(savedEnv)) {
       savedEnv[k] === undefined ? delete process.env[k] : (process.env[k] = savedEnv[k])
