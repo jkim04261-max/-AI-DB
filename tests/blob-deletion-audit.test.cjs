@@ -9,6 +9,7 @@
 const Module = require('module')
 const BLOB_VIRTUAL_ID = '\0@vercel/blob-mock-capturing'
 const delCalls = []
+const delOptions = []
 const originalResolveFilename = Module._resolveFilename
 Module._resolveFilename = function (request, ...rest) {
   if (request === '@vercel/blob') return BLOB_VIRTUAL_ID
@@ -19,8 +20,9 @@ require.cache[BLOB_VIRTUAL_ID] = {
   filename: BLOB_VIRTUAL_ID,
   loaded: true,
   exports: {
-    del: async (urls) => {
+    del: async (urls, options) => {
       delCalls.push(urls)
+      delOptions.push(options)
     },
   },
 }
@@ -123,6 +125,54 @@ async function run() {
     const res2 = mockRes()
     await statsHandler({ method: 'GET', headers: { cookie: memberCookie }, query: {} }, res2)
     t.assert(res2.statusCode === 403 && res2.body.recentBlobDeletions === undefined, '일반 회원은 Blob 삭제 감사 로그를 포함한 통계 자체를 볼 수 없다')
+  }
+
+  // --- 6. 지시서(Preview 전용 Blob 저장소 연동): 격리된 Solar/장기기억
+  // Preview에서는 del()도 반드시 테스트 전용 토큰을 쓴다 ---
+  const savedEnv = {}
+  for (const k of ['VERCEL_ENV', 'NURI_SOLAR_PREVIEW_ENABLED', 'NURI_MEMORY_ENABLED', 'NURI_TEST_BLOB_READ_WRITE_TOKEN', 'NURI_TEST_POSTGRES_URL']) {
+    savedEnv[k] = process.env[k]
+  }
+  try {
+    process.env.VERCEL_ENV = 'preview'
+    process.env.NURI_SOLAR_PREVIEW_ENABLED = 'true'
+    delete process.env.NURI_MEMORY_ENABLED
+    process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_testStoreId_secret'
+    // api/_lib/db.ts의 isolatedMemoryPreview도 같은 조건으로 켜지므로
+    // (db.ts) 이 테스트도 격리 DB 연결 문자열을 맞춰줘야 한다.
+    process.env.NURI_TEST_POSTGRES_URL = 'postgresql://user:pass@ep-royal-mouse-avtv9xzm-pooler.us-east-1.aws.neon.tech/neondb'
+    // isolatedBlobPreview는 모듈 최상단 const라 번들을 다시 만들어야
+    // (require 캐시를 비우고) 방금 바꾼 process.env를 반영한다 — 파일
+    // 맨 위에서 한 번만 만든 deleteHandler는 그때의 env를 그대로 가진다.
+    const isolatedDeleteHandler = require('./bundle.cjs').bundle('api/account/delete.ts').default
+
+    mock.reset()
+    delCalls.length = 0
+    delOptions.length = 0
+    mock.seedUser(7, { email: 'eve@test.com' })
+    seedAttachment(mock, { conversationId: 70, userId: 7, messageId: 700, url: 'https://nyhxm88tfowsmp5t.public.blob.vercel-storage.com/eve.png' })
+    const cookie7 = cookieHeaderFor(auth, 7, 0, 'eve@test.com')
+    const res7 = mockRes()
+    await isolatedDeleteHandler({ method: 'DELETE', headers: { cookie: cookie7 } }, res7)
+    t.assert(res7.statusCode === 200 && delCalls.length === 1, '격리 Preview에서도 신뢰된 URL은 삭제가 시도된다')
+    t.assert(delOptions[0].token === 'vercel_blob_rw_testStoreId_secret', '격리 Preview에서는 del()이 운영 토큰이 아니라 테스트 전용 토큰을 쓴다')
+
+    // 테스트 토큰이 없으면 운영 토큰으로 넘어가지 않고 삭제 자체를
+    // 건너뛴다(계정 삭제 자체는 여전히 성공해야 한다).
+    delete process.env.NURI_TEST_BLOB_READ_WRITE_TOKEN
+    mock.reset()
+    delCalls.length = 0
+    mock.seedUser(8, { email: 'frank@test.com' })
+    seedAttachment(mock, { conversationId: 80, userId: 8, messageId: 800, url: 'https://nyhxm88tfowsmp5t.public.blob.vercel-storage.com/frank.png' })
+    const cookie8 = cookieHeaderFor(auth, 8, 0, 'frank@test.com')
+    const res8 = mockRes()
+    await isolatedDeleteHandler({ method: 'DELETE', headers: { cookie: cookie8 } }, res8)
+    t.assert(res8.statusCode === 200 && res8.body.deleted === true, '테스트 Blob 토큰이 없어도 계정 삭제 자체는 성공한다')
+    t.assert(delCalls.length === 0, '테스트 토큰이 없으면 운영 토큰으로 대체하지 않고 del() 자체를 호출하지 않는다')
+  } finally {
+    for (const k of Object.keys(savedEnv)) {
+      savedEnv[k] === undefined ? delete process.env[k] : (process.env[k] = savedEnv[k])
+    }
   }
 
   return t.summary()
