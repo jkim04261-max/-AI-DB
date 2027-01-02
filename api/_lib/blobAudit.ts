@@ -9,10 +9,21 @@ import { sql } from './db'
 // 갖고 있다 — 서로 다른 목적의 독립된 코드라 공유하지 않고 그대로
 // 둔다. 기존 관리자 파일들이 isAdminEmail을 의도적으로 복제해 쓰는
 // 것과 같은 이유다.)
+// 지시서(Preview 전용 Blob 저장소 연동 2차 검증): api/conversations/
+// [id].ts의 isTrustedBlobUrl과 같은 이유로 같은 조건을 독립적으로 둔다
+// — 격리된 Solar/장기기억 Preview에서는 삭제 대상도 테스트 전용
+// 저장소 하나로 좁혀, 운영 Blob 파일은 애초에 "신뢰됨" 판정조차 받지
+// 못하게 한다(del() 호출에 넘어갈 일이 없다).
+const isolatedBlobPreview = process.env.VERCEL_ENV === 'preview' &&
+  (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
+const ISOLATED_PREVIEW_BLOB_HOST = 'nyhxm88tfowsmp5t.public.blob.vercel-storage.com'
+
 export function isTrustedBlobUrl(url: string): boolean {
   try {
     const { protocol, hostname } = new URL(url)
-    return protocol === 'https:' && hostname.endsWith('.public.blob.vercel-storage.com')
+    if (protocol !== 'https:') return false
+    if (isolatedBlobPreview) return hostname === ISOLATED_PREVIEW_BLOB_HOST
+    return hostname.endsWith('.public.blob.vercel-storage.com')
   } catch {
     return false
   }

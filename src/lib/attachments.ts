@@ -17,3 +17,46 @@ export const ALLOWED_ATTACHMENT_TYPES = [...ALLOWED_IMAGE_TYPES, ...ALLOWED_DOCU
 export const MAX_FILE_COUNT = 10
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024 // per file
 export const MAX_TOTAL_ATTACHMENT_BYTES = 15 * 1024 * 1024 // combined, to stay under Gemini's inline payload cap
+
+// 지시서(PR #206 DOCX 첨부 실패 긴급 수정): Windows Chrome은 OS의 파일
+// 형식 연결(레지스트리) 설정에 따라 .docx 같은 파일의 File.type을 빈
+// 문자열이나 예상과 다른 값으로 보고하는 경우가 있다 — MIME 타입만
+// 믿으면 "허용되지 않는 파일"로 오판해 정상 파일을 거부하게 된다.
+// file.type이 비어있거나 못 알아볼 때는 확장자로 한 번 더 판단한다
+// (file.type이 이미 허용 목록에 있으면 그 값을 그대로 쓴다 — 확장자
+// 추정은 어디까지나 보강책일 뿐, 실제 내용 검증은 서버의 매직 바이트
+// 확인(api/_lib/documentExtraction.ts)이 담당한다).
+const EXTENSION_TO_MIME_TYPE: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.docx': DOCX_MIME_TYPE,
+}
+
+// HTML <input accept> 속성에 쓸 값 — MIME 타입만으로는 일부 Windows
+// 환경에서 파일 선택창의 형식 필터가 올바르게 동작하지 않을 수 있어,
+// 확장자도 함께 나열한다(두 형식을 모두 받아들이는 게 accept 속성의
+// 표준 동작이며, 상호 보완적으로 작동한다).
+export const ALLOWED_ATTACHMENT_ACCEPT = [...ALLOWED_ATTACHMENT_TYPES, ...Object.keys(EXTENSION_TO_MIME_TYPE)].join(
+  ',',
+)
+
+function extensionOf(fileName: string): string | null {
+  const i = fileName.lastIndexOf('.')
+  if (i === -1) return null
+  return fileName.slice(i).toLowerCase()
+}
+
+// 신뢰할 수 있는 MIME 타입을 반환한다 — 브라우저가 보고한 file.type이
+// 이미 허용 목록에 있으면 그것을 쓰고, 아니면 파일 확장자로 추정한다.
+// 둘 다 실패하면 null(허용되지 않는 파일)을 반환한다.
+export function resolveAttachmentMimeType(file: { type: string; name: string }): string | null {
+  if (ALLOWED_ATTACHMENT_TYPES.includes(file.type)) return file.type
+  const ext = extensionOf(file.name)
+  if (ext && EXTENSION_TO_MIME_TYPE[ext]) return EXTENSION_TO_MIME_TYPE[ext]
+  return null
+}

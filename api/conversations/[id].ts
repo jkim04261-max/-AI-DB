@@ -11,10 +11,11 @@ import { getSessionUser, requireVerifiedEmail } from '../_lib/auth'
 import {
   GeminiApiError,
   GeminiConfigError,
-  getGeminiReply,
   type GeminiImageAttachment,
 } from '../_lib/gemini'
+import { callLLM, type ChatProvider } from '../_lib/llmRouter'
 import { AiBudgetExceededError } from '../_lib/aiUsage'
+import { prepareMemory, saveMemorySafely } from '../_lib/memory'
 import {
   DAILY_QUESTION_LIMIT,
   ensureDailyUsageTable,
@@ -51,13 +52,25 @@ interface IncomingAttachment {
   name: string
 }
 
+// 지시서(Preview 전용 Blob 저장소 연동 2차 검증): api/_lib/db.ts의
+// isolatedMemoryPreview와 같은 조건. 격리된 Solar/장기기억 Preview에서는
+// "운영 Blob 저장소 전체"가 아니라 테스트 전용 저장소 하나만 신뢰한다
+// — 혹시 DB(이미 격리돼 있음)에 운영 Blob URL이 어떤 경로로든 섞여
+// 들어오더라도, 이 Preview가 그 운영 파일을 가져오거나(Gemini 분석에
+// 포함시키거나) 삭제하지 못하도록 막는 이중 방어선이다.
+const isolatedBlobPreview = process.env.VERCEL_ENV === 'preview' &&
+  (process.env.NURI_MEMORY_ENABLED === 'true' || process.env.NURI_SOLAR_PREVIEW_ENABLED === 'true')
+const ISOLATED_PREVIEW_BLOB_HOST = 'nyhxm88tfowsmp5t.public.blob.vercel-storage.com'
+
 // Only ever fetch attachment bytes from our own Vercel Blob store, never an
 // arbitrary client-supplied URL — otherwise an authenticated user could turn
 // this endpoint into an SSRF proxy against internal/private addresses.
 function isTrustedBlobUrl(url: string): boolean {
   try {
     const { protocol, hostname } = new URL(url)
-    return protocol === 'https:' && hostname.endsWith('.public.blob.vercel-storage.com')
+    if (protocol !== 'https:') return false
+    if (isolatedBlobPreview) return hostname === ISOLATED_PREVIEW_BLOB_HOST
+    return hostname.endsWith('.public.blob.vercel-storage.com')
   } catch {
     return false
   }
@@ -542,15 +555,18 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
       `
     }
 
+    const memory = await prepareMemory(userId, id, incomingAttachments.length ? '' : messageText)
     let replyText: string
     let sources: GroundingSource[] | null = null
     let isError = false
+    let provider: ChatProvider = 'Gemini'
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
       const documentContext = await fetchDocumentContext(incomingAttachments)
-      const reply = await getGeminiReply(messageText, history, imageAttachments, { userId, feature: 'chat' }, documentContext)
+      const reply = await callLLM(messageText, history, imageAttachments, { userId, feature: 'chat' }, documentContext, memory.recalled, Boolean(memory.revision))
       replyText = reply.text
       sources = reply.sources
+      provider = reply.provider
     } catch (err) {
       isError = true
       replyText = resolveGeminiFailureMessage(err)
@@ -563,9 +579,11 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
 
     await sql`
       INSERT INTO messages (conversation_id, role, ai_provider, content, is_error, grounding_sources)
-      VALUES (${id}, 'ai', 'Gemini', ${replyText}, ${isError}, ${sources ? JSON.stringify(sources) : null})
+      VALUES (${id}, 'ai', ${provider}, ${replyText}, ${isError}, ${sources ? JSON.stringify(sources) : null})
     `
     await sql`UPDATE conversations SET updated_at = now() WHERE id = ${id}`
+
+    if (!isError) await saveMemorySafely(userId, id, userMessageId, memory.revision, messageText)
 
     const responseBody: {
       userMessage: { role: 'user'; text: string; attachments: IncomingAttachment[] }
@@ -574,7 +592,7 @@ async function handlePost(req: VercelRequest, res: VercelResponse, id: number, u
       remaining?: number
     } = {
       userMessage: { role: 'user', text: messageText, attachments: incomingAttachments },
-      aiMessage: { role: 'ai', ai: 'Gemini', text: replyText, error: isError, sources },
+      aiMessage: { role: 'ai', ai: provider, text: replyText, error: isError, sources },
     }
     if (limitEnabled && reserved) {
       responseBody.dailyQuestionLimit = DAILY_QUESTION_LIMIT
@@ -665,21 +683,26 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
       name: a.name ?? '',
     }))
 
+    const memory = await prepareMemory(userId, id, incomingAttachments.length ? '' : userMessage.content)
     let replyText: string
     let sources: GroundingSource[] | null = null
     let isError = false
+    let provider: ChatProvider = 'Gemini'
     try {
       const imageAttachments = await fetchImageAttachments(incomingAttachments)
       const documentContext = await fetchDocumentContext(incomingAttachments)
-      const reply = await getGeminiReply(
+      const reply = await callLLM(
         userMessage.content,
         history,
         imageAttachments,
         { userId, feature: 'chat' },
         documentContext,
+        memory.recalled,
+        Boolean(memory.revision),
       )
       replyText = reply.text
       sources = reply.sources
+      provider = reply.provider
     } catch (err) {
       isError = true
       replyText = resolveGeminiFailureMessage(err)
@@ -689,17 +712,19 @@ async function handleRetry(res: VercelResponse, id: number, userId: number) {
     }
 
     await sql`
-      UPDATE messages SET content = ${replyText}, is_error = ${isError}, grounding_sources = ${sources ? JSON.stringify(sources) : null}
+      UPDATE messages SET content = ${replyText}, is_error = ${isError}, grounding_sources = ${sources ? JSON.stringify(sources) : null}, ai_provider = ${provider}
       WHERE id = ${lastMessage.id}
     `
     await sql`UPDATE conversations SET updated_at = now() WHERE id = ${id}`
+
+    if (!isError) await saveMemorySafely(userId, id, userMessage.id, memory.revision, userMessage.content)
 
     const responseBody: {
       aiMessage: { role: 'ai'; ai: string; text: string; error: boolean; sources: GroundingSource[] | null }
       dailyQuestionLimit?: number
       remaining?: number
     } = {
-      aiMessage: { role: 'ai', ai: 'Gemini', text: replyText, error: isError, sources },
+      aiMessage: { role: 'ai', ai: provider, text: replyText, error: isError, sources },
     }
     if (limitEnabled && reserved) {
       responseBody.dailyQuestionLimit = DAILY_QUESTION_LIMIT
