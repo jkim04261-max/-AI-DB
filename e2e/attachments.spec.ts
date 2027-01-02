@@ -151,6 +151,18 @@ test.describe('attachments', () => {
     expect(accept).toContain('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
   })
 
+  test('a PDF file is accepted even when the browser reports an empty MIME type (the reported real-world regression: 정상적인 PDF 파일이 허용되지 않는 파일 형식으로 거부됨)', async ({ page }) => {
+    await openChatWithEmptyConversation(page, 21)
+
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: 'invoice.pdf', mimeType: '', buffer: Buffer.alloc(1024, 1) },
+    ])
+
+    await expect(page.getByText('PNG, JPEG, WEBP, GIF 이미지, PDF, TXT 또는 Word(.docx) 파일만')).toHaveCount(0)
+    await expect(page.getByRole('img', { name: 'invoice.pdf' })).toBeVisible()
+    await expect(page.getByText('(1/10)')).toBeVisible()
+  })
+
   test('mixing images and a PDF in one message works, and removing the PDF frees its slot', async ({ page }) => {
     await openChatWithEmptyConversation(page, 16)
 
