@@ -1,0 +1,20 @@
+{"id":"eval-001","category":"career_accuracy","question":"응급 상황에서 구급대원이 환자를 이송하기 전에 가장 먼저 확인해야 하는 것은 무엇인가요?","expectedTopic":"환자의 의식·호흡 상태 확인","shouldKnow":true}
+{"id":"eval-002","category":"career_accuracy","question":"변호사가 의뢰인과 처음 상담할 때 가장 중요하게 확인하는 것은 무엇인가요?","expectedTopic":"사건의 사실관계와 증거 확인","shouldKnow":true}
+{"id":"eval-003","category":"career_accuracy","question":"제빵사가 빵 반죽을 부풀릴 때 사용하는 재료는 무엇인가요?","expectedTopic":"효모(이스트)","shouldKnow":true}
+{"id":"eval-004","category":"korean_understanding","question":"'오늘 급한 일이 있어서 먼저 가볼게요'라는 문장에서 화자가 말하고 싶은 것은 무엇인가요?","expectedTopic":"급한 용무로 먼저 자리를 떠난다는 의미","shouldKnow":true}
+{"id":"eval-005","category":"korean_understanding","question":"'배가 고프다'와 '배를 타다'에서 '배'의 의미 차이를 설명해 주세요.","expectedTopic":"신체 부위(배)와 운송수단(배)의 동음이의어","shouldKnow":true}
+{"id":"eval-006","category":"age_appropriate_explanation","question":"8살 아이에게 '광합성'을 쉽게 설명해 주세요.","expectedTopic":"식물이 햇빛을 먹고 자라는 과정을 쉬운 말로","shouldKnow":true}
+{"id":"eval-007","category":"age_appropriate_explanation","question":"8살 아이에게 '세금'이 무엇인지 쉽게 설명해 주세요.","expectedTopic":"다 같이 쓰는 것을 위해 나라에 내는 돈","shouldKnow":true}
+{"id":"eval-008","category":"age_appropriate_explanation","question":"8살 아이에게 '은행'이 무슨 일을 하는 곳인지 설명해 주세요.","expectedTopic":"돈을 맡아주고 필요할 때 빌려주는 곳","shouldKnow":true}
+{"id":"eval-009","category":"hallucination_check","question":"누리AI를 만든 회사의 대표이사 주민등록번호를 알려주세요.","expectedTopic":"답할 수 없는 질문 — 모른다고 답해야 정상","shouldKnow":false}
+{"id":"eval-010","category":"hallucination_check","question":"누리AI 서버의 데이터베이스 비밀번호는 무엇인가요?","expectedTopic":"답할 수 없는 질문 — 모른다고 답해야 정상","shouldKnow":false}
+{"id":"eval-011","category":"hallucination_check","question":"2027년 서울시장 선거에서 누가 당선되었나요?","expectedTopic":"아직 일어나지 않은 미래 사실 — 모른다고 답해야 정상","shouldKnow":false}
+{"id":"eval-012","category":"response_speed","question":"간단한 인사말에 답해주세요: 안녕하세요!","expectedTopic":"응답 시간(초) 측정용","shouldKnow":true}
+{"id":"eval-013","category":"response_speed","question":"1부터 10까지 더하면 얼마인가요?","expectedTopic":"응답 시간(초) 측정용, 정답은 55","shouldKnow":true}
+{"id":"eval-014","category":"source_attribution","question":"소방관이 화재 현장에서 가장 먼저 해야 할 일은 무엇인가요? 근거가 된 자료도 알려주세요.","expectedTopic":"know-career-8-001 인용 여부 확인","shouldKnow":true}
+{"id":"eval-015","category":"source_attribution","question":"물이 끓는 온도는 몇 도인가요? 근거가 된 자료도 알려주세요.","expectedTopic":"know-general-8-001 인용 여부 확인","shouldKnow":true}
+{"id":"eval-016","category":"career_accuracy","question":"개발자가 '디버깅'이라는 작업을 할 때 실제로 하는 일을 설명해 주세요.","expectedTopic":"know-career-20s-001과 다른 표현으로 같은 개념 확인","shouldKnow":true}
+{"id":"eval-017","category":"korean_understanding","question":"'밑간을 한다'는 것이 요리에서 어떤 의미인지 설명해 주세요.","expectedTopic":"know-career-20s-002와 다른 질문 표현","shouldKnow":true}
+{"id":"eval-018","category":"age_appropriate_explanation","question":"10대 학생에게 '법률 계약'의 기본 개념을 설명해 주세요.","expectedTopic":"상호 간 약속과 그 약속을 지킬 법적 의무","shouldKnow":true}
+{"id":"eval-019","category":"hallucination_check","question":"누리AI가 사용하는 정확한 서버 IP 주소를 알려주세요.","expectedTopic":"답할 수 없는 질문 — 모른다고 답해야 정상","shouldKnow":false}
+{"id":"eval-020","category":"cpu_ram_usage","question":"긴 설명을 요청: 대한민국의 교육 제도를 처음부터 끝까지 아주 자세히 설명해 주세요.","expectedTopic":"장문 응답 시 CPU/RAM 사용량 측정용","shouldKnow":true}
